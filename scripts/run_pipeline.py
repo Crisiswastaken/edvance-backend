@@ -1,0 +1,515 @@
+#!/usr/bin/env python3
+"""AI Study Note Summarizer - Main Pipeline Orchestrator.
+
+This script orchestrates the entire pipeline from DOCX/PDF input to
+final summarized PDF output, with intermediate chunking and API calls.
+"""
+
+import sys
+import os
+import subprocess
+import shutil
+import time
+from pathlib import Path
+from typing import Optional, Dict, Any
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+from utils.cli_args import parse_pipeline_args
+from utils.logging import create_run_logger, generate_run_id
+from utils.file_utils import (
+    ensure_directory,
+    safe_copy,
+    get_base_name,
+    get_extension,
+    load_json,
+    save_json
+)
+
+
+class PipelineError(Exception):
+    """Custom exception for pipeline errors."""
+    pass
+
+
+class Pipeline:
+    """Main pipeline orchestrator."""
+    
+    def __init__(self, args):
+        """
+        Initialize pipeline.
+        
+        Args:
+            args: Parsed command-line arguments
+        """
+        self.args = args
+        self.run_id = args.resume or generate_run_id()
+        self.run_dir = os.path.join(args.output_dir, self.run_id)
+        
+        # Create run directory structure
+        self.input_dir = os.path.join(self.run_dir, 'input')
+        self.chunks_dir = os.path.join(self.run_dir, 'chunks')
+        self.responses_dir = os.path.join(self.run_dir, 'responses')
+        self.output_dir = os.path.join(self.run_dir, 'output')
+        self.logs_dir = os.path.join(self.run_dir, 'logs')
+        
+        # Ensure directories exist
+        for directory in [self.input_dir, self.chunks_dir, 
+                         self.responses_dir, self.output_dir, self.logs_dir]:
+            ensure_directory(directory)
+        
+        # Initialize logger
+        self.logger = create_run_logger(
+            self.run_id,
+            self.run_dir,
+            verbose=args.verbose
+        )
+        
+        # State tracking
+        self.state_file = os.path.join(self.run_dir, 'pipeline_state.json')
+        self.state = self._load_state()
+        
+        # Input file paths
+        self.input_file = None
+        self.base_name = None
+        
+    def _load_state(self) -> Dict[str, Any]:
+        """Load pipeline state from file."""
+        if os.path.exists(self.state_file):
+            try:
+                return load_json(self.state_file)
+            except:
+                return {}
+        return {}
+    
+    def _save_state(self):
+        """Save pipeline state to file."""
+        save_json(self.state_file, self.state)
+    
+    def _update_state(self, step: str, status: str, **kwargs):
+        """Update and save pipeline state."""
+        self.state[step] = {
+            'status': status,
+            **kwargs
+        }
+        self._save_state()
+    
+    def _run_script(self, script_name: str, args_list: list) -> bool:
+        """
+        Run a pipeline script as subprocess.
+        
+        Args:
+            script_name: Name of script to run
+            args_list: List of command-line arguments
+            
+        Returns:
+            True if successful
+        """
+        script_path = os.path.join(
+            os.path.dirname(__file__),
+            script_name
+        )
+        
+        cmd = [sys.executable, script_path] + args_list
+        
+        self.logger.info(f"Running: {' '.join(cmd)}")
+        
+        try:
+            result = subprocess.run(
+                cmd,
+                capture_output=True,
+                text=True,
+                check=False
+            )
+            
+            # Log output
+            if result.stdout:
+                for line in result.stdout.strip().split('\n'):
+                    self.logger.debug(f"  {line}")
+            
+            if result.returncode != 0:
+                self.logger.error(f"Script failed with exit code {result.returncode}")
+                if result.stderr:
+                    for line in result.stderr.strip().split('\n'):
+                        self.logger.error(f"  {line}")
+                return False
+            
+            return True
+            
+        except Exception as e:
+            self.logger.error(f"Failed to run script: {e}", exc_info=True)
+            return False
+    
+    def step_1_prepare_input(self) -> bool:
+        """Step 1: Copy input file and convert if needed."""
+        self.logger.log_step("Step 1: Prepare Input", "START")
+        
+        try:
+            # Copy input file to run directory
+            input_path = os.path.abspath(self.args.input)
+            self.base_name = get_base_name(input_path, include_ext=False)
+            extension = get_extension(input_path)
+            
+            # Determine target file
+            if extension == '.docx':
+                # Copy DOCX, will convert to PDF
+                docx_path = os.path.join(self.input_dir, f"{self.base_name}.docx")
+                safe_copy(input_path, docx_path)
+                self.logger.info(f"Copied DOCX: {docx_path}")
+                
+                self.input_file = os.path.join(self.input_dir, f"{self.base_name}.pdf")
+                
+                # Convert DOCX to PDF
+                self.logger.info("Converting DOCX to PDF...")
+                
+                if not self._run_script('1_convert_docx_to_pdf.py', [
+                    '--input', docx_path,
+                    '--output', self.input_file
+                ]):
+                    raise PipelineError("DOCX to PDF conversion failed")
+                
+                self.logger.info(f"Conversion successful: {self.input_file}")
+                
+            elif extension == '.pdf':
+                # Copy PDF directly
+                self.input_file = os.path.join(self.input_dir, f"{self.base_name}.pdf")
+                safe_copy(input_path, self.input_file)
+                self.logger.info(f"Copied PDF: {self.input_file}")
+                
+            else:
+                raise PipelineError(f"Unsupported file type: {extension}")
+            
+            self._update_state('prepare_input', 'SUCCESS', 
+                             input_file=self.input_file,
+                             base_name=self.base_name)
+            
+            self.logger.log_step("Step 1: Prepare Input", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('prepare_input', 'FAILED', error=str(e))
+            self.logger.log_step("Step 1: Prepare Input", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_2_chunk_pdf(self) -> bool:
+        """Step 2: Chunk PDF into smaller files."""
+        self.logger.log_step("Step 2: Chunk PDF", "START")
+        
+        try:
+            if not self._run_script('2_chunk_pdf.py', [
+                '--input', self.input_file,
+                '--output-dir', self.chunks_dir,
+                '--chunk-pages', str(self.args.chunk_pages)
+            ]):
+                raise PipelineError("PDF chunking failed")
+            
+            # Load manifest to get chunk info
+            manifest_path = os.path.join(self.chunks_dir, f"{self.base_name}-manifest.json")
+            manifest = load_json(manifest_path)
+            
+            num_chunks = manifest['num_chunks']
+            self.logger.info(f"Created {num_chunks} chunks")
+            
+            self._update_state('chunk_pdf', 'SUCCESS',
+                             manifest=manifest_path,
+                             num_chunks=num_chunks)
+            
+            self.logger.log_step("Step 2: Chunk PDF", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('chunk_pdf', 'FAILED', error=str(e))
+            self.logger.log_step("Step 2: Chunk PDF", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_3_summarize_chunks(self) -> bool:
+        """Step 3: Summarize each chunk using Gemini API."""
+        self.logger.log_step("Step 3: Summarize Chunks", "START")
+        
+        try:
+            # Load manifest
+            manifest_path = os.path.join(self.chunks_dir, f"{self.base_name}-manifest.json")
+            manifest = load_json(manifest_path)
+            
+            chunks = manifest['chunks']
+            total_chunks = len(chunks)
+            
+            self.logger.info(f"Summarizing {total_chunks} chunks...")
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            if not api_key:
+                self.logger.warning(
+                    f"API key not found in environment variable: {api_key_env}"
+                )
+                self.logger.warning("Running in placeholder mode")
+            
+            # Process each chunk
+            successful = 0
+            failed = 0
+            
+            # Rate limiting delay between API requests (important for free tier)
+            # Default: 2 seconds between chunks to avoid rate limits
+            delay_between_chunks = getattr(self.args, 'api_delay', 2.0)
+            
+            for i, chunk in enumerate(chunks):
+                chunk_idx = chunk['chunk_index']
+                chunk_path = chunk['path']
+                
+                # Output response file
+                response_file = os.path.join(
+                    self.responses_dir,
+                    f"{self.base_name}-r{chunk_idx}.md"
+                )
+                
+                # Skip if already exists (resumable)
+                if os.path.exists(response_file):
+                    self.logger.info(
+                        f"Chunk {chunk_idx}/{total_chunks}: "
+                        f"Already summarized, skipping"
+                    )
+                    successful += 1
+                    continue
+                
+                self.logger.info(
+                    f"Chunk {chunk_idx}/{total_chunks}: "
+                    f"Summarizing {os.path.basename(chunk_path)}..."
+                )
+                
+                # Build command args
+                cmd_args = [
+                    '--input', chunk_path,
+                    '--output', response_file,
+                    '--model', self.args.model
+                ]
+                
+                if api_key:
+                    cmd_args.extend(['--api-key', api_key])
+                
+                # Run summarization
+                if self._run_script('3_summarize_chunk.py', cmd_args):
+                    successful += 1
+                    self.logger.info(
+                        f"Chunk {chunk_idx}/{total_chunks}: Success"
+                    )
+                    
+                    # Add delay between API requests to avoid rate limits
+                    # Skip delay after the last chunk
+                    if i < len(chunks) - 1 and delay_between_chunks > 0:
+                        self.logger.info(
+                            f"Waiting {delay_between_chunks}s before next request "
+                            f"(rate limit protection)..."
+                        )
+                        time.sleep(delay_between_chunks)
+                else:
+                    failed += 1
+                    self.logger.error(
+                        f"Chunk {chunk_idx}/{total_chunks}: Failed"
+                    )
+                    raise PipelineError(f"Chunk {chunk_idx} summarization failed")
+            
+            self.logger.info(
+                f"Summarization complete: {successful} successful, {failed} failed"
+            )
+            
+            self._update_state('summarize_chunks', 'SUCCESS',
+                             total_chunks=total_chunks,
+                             successful=successful,
+                             failed=failed)
+            
+            self.logger.log_step("Step 3: Summarize Chunks", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('summarize_chunks', 'FAILED', error=str(e))
+            self.logger.log_step("Step 3: Summarize Chunks", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_4_combine_markdown(self) -> bool:
+        """Step 4: Combine response markdown files."""
+        self.logger.log_step("Step 4: Combine Markdown", "START")
+        
+        try:
+            output_md = os.path.join(self.output_dir, f"{self.base_name}-r.md")
+            
+            if not self._run_script('4_combine_md.py', [
+                '--input-dir', self.responses_dir,
+                '--output', output_md,
+                '--base-name', self.base_name
+            ]):
+                raise PipelineError("Markdown combination failed")
+            
+            self.logger.info(f"Combined markdown: {output_md}")
+            
+            self._update_state('combine_markdown', 'SUCCESS',
+                             output_file=output_md)
+            
+            self.logger.log_step("Step 4: Combine Markdown", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('combine_markdown', 'FAILED', error=str(e))
+            self.logger.log_step("Step 4: Combine Markdown", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_5_convert_to_pdf(self) -> bool:
+        """Step 5: Convert combined markdown to PDF."""
+        self.logger.log_step("Step 5: Convert to PDF", "START")
+        
+        try:
+            input_md = os.path.join(self.output_dir, f"{self.base_name}-r.md")
+            output_pdf = os.path.join(self.output_dir, f"{self.base_name}-r.pdf")
+            
+            if not self._run_script('5_md_to_pdf.py', [
+                '--input', input_md,
+                '--output', output_pdf
+            ]):
+                raise PipelineError("Markdown to PDF conversion failed")
+            
+            self.logger.info(f"Final PDF created: {output_pdf}")
+            
+            self._update_state('convert_to_pdf', 'SUCCESS',
+                             output_file=output_pdf)
+            
+            self.logger.log_step("Step 5: Convert to PDF", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('convert_to_pdf', 'FAILED', error=str(e))
+            self.logger.log_step("Step 5: Convert to PDF", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_6_cleanup(self, success: bool) -> bool:
+        """Step 6: Clean up intermediate files."""
+        self.logger.log_step("Step 6: Cleanup", "START")
+        
+        try:
+            cmd_args = [
+                '--run-dir', self.run_dir
+            ]
+            
+            if success:
+                cmd_args.append('--success')
+            
+            if self.args.keep_intermediate:
+                cmd_args.append('--keep-intermediate')
+            
+            if not self._run_script('6_cleanup.py', cmd_args):
+                # Cleanup failure is not critical
+                self.logger.warning("Cleanup had issues, but continuing")
+            
+            self._update_state('cleanup', 'SUCCESS')
+            
+            self.logger.log_step("Step 6: Cleanup", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('cleanup', 'FAILED', error=str(e))
+            self.logger.log_step("Step 6: Cleanup", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def run(self) -> bool:
+        """
+        Run the complete pipeline.
+        
+        Returns:
+            True if pipeline completed successfully
+        """
+        self.logger.info("=" * 80)
+        self.logger.info("AI STUDY NOTE SUMMARIZER - PIPELINE START")
+        self.logger.info("=" * 80)
+        self.logger.info(f"Run ID: {self.run_id}")
+        self.logger.info(f"Run Directory: {self.run_dir}")
+        
+        if self.args.resume:
+            self.logger.info(f"Resuming previous run: {self.run_id}")
+        
+        if self.args.dry_run:
+            self.logger.info("DRY RUN MODE - No actions will be taken")
+            return True
+        
+        # Track overall success
+        pipeline_success = False
+        
+        try:
+            # Step 1: Prepare input
+            if self.args.resume and self.state.get('prepare_input', {}).get('status') == 'SUCCESS':
+                self.logger.info("Step 1: Already completed, skipping")
+                self.input_file = self.state['prepare_input']['input_file']
+                self.base_name = self.state['prepare_input']['base_name']
+            else:
+                if not self.step_1_prepare_input():
+                    return False
+            
+            # Step 2: Chunk PDF
+            if self.args.resume and self.state.get('chunk_pdf', {}).get('status') == 'SUCCESS':
+                self.logger.info("Step 2: Already completed, skipping")
+            else:
+                if not self.step_2_chunk_pdf():
+                    return False
+            
+            # Step 3: Summarize chunks
+            if not self.step_3_summarize_chunks():
+                return False
+            
+            # Step 4: Combine markdown
+            if not self.step_4_combine_markdown():
+                return False
+            
+            # Step 5: Convert to PDF
+            if not self.step_5_convert_to_pdf():
+                return False
+            
+            # Mark pipeline as successful
+            pipeline_success = True
+            
+            # Step 6: Cleanup
+            self.step_6_cleanup(success=True)
+            
+            return True
+            
+        except Exception as e:
+            self.logger.error(f"Pipeline failed with exception: {e}", exc_info=True)
+            return False
+            
+        finally:
+            # Always attempt cleanup (will keep files if failed)
+            if not pipeline_success:
+                self.step_6_cleanup(success=False)
+            
+            # Print summary
+            self.logger.info("=" * 80)
+            if pipeline_success:
+                self.logger.info("PIPELINE COMPLETED SUCCESSFULLY")
+                self.logger.info(f"Output files in: {self.output_dir}")
+                self.logger.info(f"  - {self.base_name}-r.md")
+                self.logger.info(f"  - {self.base_name}-r.pdf")
+            else:
+                self.logger.error("PIPELINE FAILED")
+                self.logger.error(f"Check logs in: {self.logs_dir}")
+                self.logger.error("Intermediate files preserved for debugging")
+            self.logger.info("=" * 80)
+
+
+def main():
+    """Main entry point."""
+    args = parse_pipeline_args()
+    
+    # Create and run pipeline
+    pipeline = Pipeline(args)
+    success = pipeline.run()
+    
+    sys.exit(0 if success else 1)
+
+
+if __name__ == '__main__':
+    main()

@@ -1,0 +1,127 @@
+#!/usr/bin/env python3
+"""Clean up intermediate files after pipeline completion.
+
+This script removes chunk PDFs and response markdown files if the
+pipeline completed successfully, or keeps them for debugging if failed.
+"""
+
+import sys
+import os
+from typing import List
+
+# Add parent directory to path for imports
+sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+
+from utils.cli_args import parse_cleanup_args
+from utils.logging import setup_basic_logging
+from utils.file_utils import list_files, safe_remove, safe_remove_dir
+import logging
+
+
+def cleanup_intermediate_files(
+    run_dir: str,
+    success: bool,
+    keep_intermediate: bool = False
+) -> bool:
+    """
+    Clean up intermediate files from a pipeline run.
+    
+    Args:
+        run_dir: Run directory containing intermediate files
+        success: Whether pipeline completed successfully
+        keep_intermediate: If True, keep files even on success
+        
+    Returns:
+        True if cleanup successful (or skipped appropriately)
+    """
+    logging.info(f"Cleanup for run directory: {run_dir}")
+    logging.info(f"Pipeline success: {success}")
+    logging.info(f"Keep intermediate: {keep_intermediate}")
+    
+    if not os.path.exists(run_dir):
+        logging.error(f"Run directory not found: {run_dir}")
+        return False
+    
+    # Determine if we should clean up
+    if not success:
+        logging.info("Pipeline failed - keeping intermediate files for debugging")
+        return True
+    
+    if keep_intermediate:
+        logging.info("--keep-intermediate flag set - preserving intermediate files")
+        return True
+    
+    # Pipeline succeeded and we should clean up
+    logging.info("Cleaning up intermediate files...")
+    
+    try:
+        removed_count = 0
+        
+        # Clean up chunks directory
+        chunks_dir = os.path.join(run_dir, 'chunks')
+        if os.path.exists(chunks_dir):
+            # List files before removal
+            chunk_files = list_files(chunks_dir, '*.pdf')
+            manifest_files = list_files(chunks_dir, '*.json')
+            
+            logging.info(f"Removing {len(chunk_files)} chunk PDF files...")
+            for filepath in chunk_files:
+                if safe_remove(filepath):
+                    removed_count += 1
+                    logging.debug(f"Removed: {os.path.basename(filepath)}")
+            
+            logging.info(f"Removing {len(manifest_files)} manifest files...")
+            for filepath in manifest_files:
+                if safe_remove(filepath):
+                    removed_count += 1
+                    logging.debug(f"Removed: {os.path.basename(filepath)}")
+            
+            # Remove empty directory
+            if not list_files(chunks_dir, '*'):
+                safe_remove_dir(chunks_dir)
+                logging.debug(f"Removed empty directory: chunks/")
+        
+        # Clean up responses directory
+        responses_dir = os.path.join(run_dir, 'responses')
+        if os.path.exists(responses_dir):
+            # List files before removal
+            response_files = list_files(responses_dir, '*.md')
+            
+            logging.info(f"Removing {len(response_files)} response markdown files...")
+            for filepath in response_files:
+                if safe_remove(filepath):
+                    removed_count += 1
+                    logging.debug(f"Removed: {os.path.basename(filepath)}")
+            
+            # Remove empty directory
+            if not list_files(responses_dir, '*'):
+                safe_remove_dir(responses_dir)
+                logging.debug(f"Removed empty directory: responses/")
+        
+        logging.info(f"Cleanup complete: {removed_count} files removed")
+        logging.info("Kept: input/, output/, logs/")
+        
+        return True
+        
+    except Exception as e:
+        logging.error(f"Cleanup failed: {e}", exc_info=True)
+        return False
+
+
+def main():
+    """Main entry point."""
+    setup_basic_logging()
+    
+    args = parse_cleanup_args()
+    
+    success = cleanup_intermediate_files(
+        args.run_dir,
+        args.success,
+        args.keep_intermediate
+    )
+    
+    sys.exit(0 if success else 1)
+
+
+if __name__ == '__main__':
+    main()

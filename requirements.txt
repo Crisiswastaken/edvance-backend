@@ -1,0 +1,28 @@
+# Core dependencies
+python-dotenv>=1.0.0
+tqdm>=4.66.0
+
+# PDF processing
+pypdf>=4.0.0
+# Alternative: pikepdf>=8.0.0
+
+# DOCX to PDF conversion (Windows/Mac)
+docx2pdf>=0.1.8; sys_platform == 'win32' or sys_platform == 'darwin'
+# For Linux, install LibreOffice separately
+
+# Gemini API
+google-genai>=0.3.0
+
+# Markdown to PDF conversion (choose one or more)
+# Option 1: pypandoc (requires pandoc to be installed separately)
+pypandoc>=1.13
+
+# Option 2: weasyprint
+markdown>=3.5
+weasyprint>=60.0
+
+# Option 3: pdfkit (requires wkhtmltopdf to be installed separately)
+# pdfkit>=1.0.0
+
+# Optional: for better console output
+rich>=13.7.0
