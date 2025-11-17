@@ -1,17 +1,38 @@
 # 🧾 AI Study Note Summarizer
 
-Automated Python CLI pipeline that converts DOCX/PDF documents into structured, AI-generated study notes. The system chunks large documents, processes each chunk through Google's Gemini API, and combines the results into comprehensive Markdown and PDF summaries.
+Automated Python CLI pipeline that converts DOCX/PDF documents into multiple AI-generated study products with **intelligent semantic chunking** and **professional PDF formatting**.
+
+## 📦 Product Line
+
+The system offers three output modes from a single source document:
+
+- **BNV1 (Better Notes Version 1)**: Detailed, improved academic notes with full explanations, examples, and code snippets
+- **QSV1 (Quick Summaries Version 1)**: Ultra-compressed keyword summaries for last-minute exam revision
+- **SPQV1 (Statistically Probable Questions Version 1)**: *(Coming soon)* AI-predicted exam questions
+
+**Architecture**: `Base PDF → Semantic Chunking → (BNV1 OR QSV1 OR SPQV1)`
+
+All products share a unified semantic chunking foundation, ensuring concept-aware boundaries and consistency.
+
+## ✨ Latest Improvements (Nov 2025)
+
+🎯 **Smart Chunking**: Documents are now chunked at natural concept boundaries (not mid-topic)  
+🧹 **Clean Output**: Removed all Gemini artifacts (chunk markers, anchors, wrapper fences)  
+📄 **Professional PDFs**: High-quality formatting with Pandoc + XeLaTeX (proper line wrapping, fonts, spacing)
+
+[See detailed improvements →](IMPLEMENTATION_SUMMARY.md) | [Before/After comparison →](BEFORE_AFTER.md)
 
 ## 📋 Overview
 
-This tool automates the creation of study notes from lecture slides, textbooks, or any educational PDF/DOCX documents. It:
+This tool automates the creation of study materials from lecture slides, textbooks, or any educational PDF/DOCX documents. It:
 
 1. Converts DOCX to PDF (if needed)
-2. Splits large PDFs into manageable 10-page chunks
-3. Uses Gemini API to generate structured Markdown summaries for each chunk
-4. Combines summaries with a table of contents
-5. Converts the final Markdown to a polished PDF
-6. Cleans up intermediate files automatically
+2. Analyzes full document to determine intelligent chunk boundaries
+3. Splits PDF into semantic chunks (5-12 pages, concept-aware)
+4. Uses Gemini API to generate **BNV1** (detailed notes) or **QSV1** (keyword summaries)
+5. Combines outputs with deduplicated headings and table of contents
+6. Converts to professional PDF using Pandoc + XeLaTeX
+7. Cleans up intermediate files automatically
 
 ## 🚀 Quick Start
 
@@ -50,16 +71,22 @@ pip install -r requirements.txt
 
 ### Basic Usage
 
-Process a single document:
+Generate BNV1 (Better Notes - detailed):
 
 ```bash
-python scripts/run_pipeline.py --input path/to/document.pdf --output-dir ./runs
+python scripts/run_pipeline.py --input path/to/document.pdf --mode bnv1
+```
+
+Generate QSV1 (Quick Summaries - keywords only):
+
+```bash
+python scripts/run_pipeline.py --input path/to/document.pdf --mode qsv1
 ```
 
 Or with a DOCX file:
 
 ```bash
-python scripts/run_pipeline.py --input path/to/document.docx --output-dir ./runs
+python scripts/run_pipeline.py --input path/to/document.docx --mode bnv1
 ```
 
 ## 📚 Features
@@ -75,15 +102,22 @@ python scripts/run_pipeline.py --input path/to/document.docx --output-dir ./runs
 - **Table of contents**: Automatically creates navigable TOC
 - **Logging**: Comprehensive logs for debugging and monitoring
 
-### 🎯 Output Format
+### 🎯 Output Formats
 
-Each summary includes:
-- Section title
-- 2-3 sentence overview
-- Bullet points of key facts, formulas, and definitions
+**BNV1 (Better Notes)** includes:
+- Section titles with proper hierarchy
+- 2-3 sentence overviews
+- Detailed bullet points of key facts, formulas, and definitions
 - Code snippets (if applicable)
 - Important warnings and commonly-missed points
-- "Key Takeaways" section
+- "Quick Recap" section per chunk
+
+**QSV1 (Quick Summaries)** includes:
+- Original topic headings
+- Ultra-compressed bullet points (1-5 words each)
+- ONLY essential keywords
+- No explanations, examples, or code
+- Designed for rapid exam-day review
 
 ## 📖 Detailed Usage
 
@@ -98,6 +132,7 @@ python scripts/run_pipeline.py [OPTIONS]
 - `--resume RUN_ID` - Resume a previous run
 
 #### Optional:
+- `--mode MODE` - Generation mode: `bnv1` (Better Notes) or `qsv1` (Quick Summaries) (default: `bnv1`)
 - `--output-dir DIR` - Base directory for outputs (default: `./runs`)
 - `--chunk-pages N` - Pages per chunk (default: 10)
 - `--model MODEL` - Gemini model (default: `gemini-2.0-flash-001`)
@@ -108,10 +143,16 @@ python scripts/run_pipeline.py [OPTIONS]
 
 ### Examples
 
+#### Generate QSV1 for quick revision
+
+```bash
+python scripts/run_pipeline.py --input lecture.pdf --mode qsv1
+```
+
 #### Process with custom chunk size
 
 ```bash
-python scripts/run_pipeline.py --input lecture.pdf --chunk-pages 15
+python scripts/run_pipeline.py --input lecture.pdf --mode bnv1 --chunk-pages 15
 ```
 
 #### Resume a failed run
@@ -123,13 +164,16 @@ python scripts/run_pipeline.py --resume run_20251029_143022
 #### Keep intermediate files for debugging
 
 ```bash
-python scripts/run_pipeline.py --input notes.docx --keep-intermediate --verbose
+python scripts/run_pipeline.py --input notes.docx --mode bnv1 --keep-intermediate --verbose
 ```
 
-#### Use a different model
+#### Generate both BNV1 and QSV1
 
 ```bash
-python scripts/run_pipeline.py --input textbook.pdf --model gemini-2.5-flash
+# First generate BNV1
+python scripts/run_pipeline.py --input textbook.pdf --mode bnv1
+# Then generate QSV1 (uses same chunks)
+python scripts/run_pipeline.py --input textbook.pdf --mode qsv1
 ```
 
 ## 📁 Project Structure
@@ -139,24 +183,29 @@ summarizer/
 ├── scripts/                      # Pipeline scripts
 │   ├── run_pipeline.py          # Main orchestrator
 │   ├── 1_convert_docx_to_pdf.py # DOCX → PDF conversion
+│   ├── 1.5_plan_chunks.py       # Semantic chunk planning
 │   ├── 2_chunk_pdf.py           # PDF chunking
-│   ├── 3_summarize_chunk.py     # Gemini API summarization
+│   ├── 3_summarize_chunk.py     # BNV1/QSV1 generation
 │   ├── 4_combine_md.py          # Markdown combining
 │   ├── 5_md_to_pdf.py           # Markdown → PDF conversion
 │   └── 6_cleanup.py             # Intermediate file cleanup
 ├── utils/                        # Utility modules
 │   ├── file_utils.py            # File operations
-│   ├── gemini_client.py         # Gemini API wrapper
+│   ├── gemini_client.py         # Gemini API wrapper (BNV1/QSV1 prompts)
 │   ├── logging.py               # Logging utilities
 │   └── cli_args.py              # Argument parsing
 ├── runs/                         # Run outputs (created automatically)
 │   └── run_YYYYMMDD_HHMMSS/     # Individual run directory
 │       ├── input/               # Original input files
 │       ├── chunks/              # PDF chunks (deleted after success)
-│       ├── responses/           # Chunk summaries (deleted after success)
+│       ├── responses_bnv1/      # BNV1 chunk responses
+│       ├── responses_qsv1/      # QSV1 chunk responses
+│       ├── responses_spqv1/     # SPQV1 placeholder (future)
 │       ├── output/              # Final outputs (preserved)
-│       │   ├── document-r.md   # Combined Markdown
-│       │   └── document-r.pdf  # Final PDF
+│       │   ├── document-bnv1.md   # BNV1 Markdown
+│       │   ├── document-bnv1.pdf  # BNV1 PDF
+│       │   ├── document-qsv1.md   # QSV1 Markdown
+│       │   └── document-qsv1.pdf  # QSV1 PDF
 │       └── logs/                # Run logs
 │           └── pipeline.log
 ├── .env                          # API keys (not committed)
@@ -181,10 +230,14 @@ python scripts/1_convert_docx_to_pdf.py --input input.docx --output output.pdf
 python scripts/2_chunk_pdf.py --input input.pdf --output-dir ./chunks --chunk-pages 10
 ```
 
-### 3. Summarize Chunk
+### 3. Generate BNV1 or QSV1 Chunk
 
 ```bash
-python scripts/3_summarize_chunk.py --input chunk.pdf --output summary.md --api-key YOUR_KEY
+# Generate BNV1 (detailed notes)
+python scripts/3_summarize_chunk.py --input chunk.pdf --output bnv1.md --mode bnv1 --api-key YOUR_KEY
+
+# Generate QSV1 (keyword summary)
+python scripts/3_summarize_chunk.py --input chunk.pdf --output qsv1.md --mode qsv1 --api-key YOUR_KEY
 ```
 
 ### 4. Combine Markdown
@@ -346,8 +399,10 @@ python scripts/run_pipeline.py --input file.pdf --dry-run
 
 - **Input**: `document.pdf` or `document.docx`
 - **Chunks**: `document-c1.pdf`, `document-c2.pdf`, ...
-- **Responses**: `document-r1.md`, `document-r2.md`, ...
-- **Final**: `document-r.md`, `document-r.pdf`
+- **BNV1 Responses**: `document-r1.md`, `document-r2.md`, ... (in `responses_bnv1/`)
+- **QSV1 Responses**: `document-r1.md`, `document-r2.md`, ... (in `responses_qsv1/`)
+- **Final BNV1**: `document-bnv1.md`, `document-bnv1.pdf`
+- **Final QSV1**: `document-qsv1.md`, `document-qsv1.pdf`
 
 ### Run Directories
 
@@ -363,9 +418,10 @@ This allows:
 
 ### Cleanup Behavior
 
-- **On success**: Deletes chunks/ and responses/, keeps output/ and logs/
+- **On success**: Deletes chunks/ and mode-specific responses_*/, keeps output/ and logs/
 - **On failure**: Keeps everything for debugging
 - **With --keep-intermediate**: Never deletes intermediate files
+- **Multiple modes**: Each mode (bnv1/qsv1) has its own responses directory
 
 ## 🔐 Security
 
@@ -397,7 +453,14 @@ For issues:
 
 ## 🎯 Roadmap
 
-Potential future enhancements:
+Product line enhancements:
+- [x] **BNV1** - Better Notes (detailed academic notes)
+- [x] **QSV1** - Quick Summaries (keyword-only exam revision)
+- [ ] **SPQV1** - Statistically Probable Questions (AI-predicted exam questions)
+- [ ] **FCV1** - Flashcards generation
+- [ ] **MCQV1** - Multiple choice questions
+
+Technical enhancements:
 - [ ] Parallel chunk processing
 - [ ] Custom prompt templates
 - [ ] Image extraction from PDFs

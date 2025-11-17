@@ -47,22 +47,89 @@ class GeminiClient:
     Wrapper for Gemini API with retry logic and PDF upload support.
     """
     
-    # Default prompt for summarization
-    DEFAULT_SUMMARIZE_PROMPT = """You are an academic summarizer helping a university student prepare for exams.
-Go through the **attached PDF** carefully and generate detailed, well-structured notes **in Markdown format (.md)** that follow these rules:
-1. **Coverage:** Include all topics, subtopics, definitions, formulas, keywords, and examples from the file.  
-2. **Completeness:** If any topic appears incomplete or missing in the attached file, use reliable online sources or your search capabilities to fill in the gaps — but **do not hallucinate or invent information**.  
-3. **Depth:** Make the notes concise enough for quick revision yet detailed enough for the student to confidently answer any question based on the material.  
-4. **Format strictly in Markdown:**  
-   - `#` for main topics  
-   - `##` for subtopics  
-   - `-` or `*` for bullet points  
-   - Use **bold** for keywords and important concepts  
-   - Use fenced code blocks (```language```) for small code/program examples  
-5. **Clarity:** Keep tone academic, neutral, and focused. Avoid filler text or repetitive statements.  
-6. **Consistency:** Assume this file is part of a multi-chunk document — keep structure and formatting consistent with other chunks.  
-7. **Final Section:** Add a `## Quick Recap` section summarizing the most crucial points from this chunk.
-Return only clean, valid Markdown output. Do not include explanations, system text, or metadata."""
+    # Default prompt for BNV1 generation
+    DEFAULT_BNV1_PROMPT = """
+You are an academic summarizer helping a university student prepare for exams.
+Read the attached PDF chunk and generate detailed, well-structured notes **in valid Markdown (.md)** following these rules:
+->Content Requirements
+1. **Coverage:** Include all topics, subtopics, definitions, formulas, keywords, examples, and code snippets present in the attached file.
+2. **Completeness:** If any concept appears incomplete, unclear, or partially explained in the attached document, use reliable online sources or your search capabilities to fill in the missing information — but **do NOT hallucinate or invent incorrect details**.
+3. **Depth:** Keep the notes concise enough for fast revision yet detailed enough so the student can confidently answer any exam question based on this material.
+4. **Accuracy:** Maintain factual correctness and avoid filler content or repetition.
+->Formatting Rules (Markdown Only)
+1. **Heading hierarchy:**
+   - `##` for main sections  
+   - `###` for subsections  
+2. Use **bold** for important terms and definitions.
+3. Use `-` or `*` for bullet points.
+4. Use fenced code blocks (```language) for short code/program examples.
+5. Maintain consistent structure across chunks (this may be part of a larger multi-chunk document).
+->Output Restrictions
+1. **Output only Markdown content.**
+2. Do **NOT** include:
+   - HTML anchors (e.g., `<a id="chunk-1"></a>`)
+   - Chunk labels (“Chunk 1”, “## Chunk 1”, etc.)
+   - Wrapper code fences like ```md
+   - System messages, disclaimers, or commentary
+3. The output must be clean, self-contained, and free of references to other chunks.
+->Final Section
+At the end, include a concise **## Quick Recap** summarizing the most important points from this chunk.
+Return **only valid Markdown**, and nothing else.
+"""
+
+    # Default prompt for QSV1 generation
+    DEFAULT_QSV1_PROMPT = """
+You are generating *Quick Exam Summaries (QSV1)* from an attached PDF chunk.
+QSV1 is an ultra-compressed study format designed for **fast recall**.  
+Each bullet point must give:
+- a **keyword** (1 to 4 words)
+- a **micro-explanation** (under 15 words)
+This creates a memory trigger without becoming full notes.
+
+### QSV1 Output Rules
+1. Keep the original headings/topics exactly as they appear.
+2. For each concept, extract ONLY the essential keywords.
+3. For every bullet point:
+   - Start with the keyword (1 to 4 words)
+   - Add a short recall hint after a dash (under 15 words)
+   - NOT full sentences
+   - NOT detailed explanations
+4. Do NOT include:
+   - Examples
+   - Code blocks
+   - Long descriptions
+   - Paragraphs
+   - Chunk markers, HTML anchors, or metadata
+5. Maintain the same topic structure as the input, but in compressed form.
+
+### Formatting
+- Use headings (`##`) for each concept/topic.
+- Use bullets (`-`) for keyword + micro-explanation pairs.
+- Keep the output extremely compact and exam-friendly.
+
+### Example
+BNV1 Input:
+Operating system goals:
+- Make system convenient to use
+- Efficient hardware use
+- Provide user interface environment
+- Resource allocator
+
+QSV1 Output:
+## Operating System Goals
+- Convenience — easier system use
+- Efficiency — better hardware utilization
+- User interface — smooth interaction
+- Resource allocation — distributes CPU/memory
+
+### Important
+If any concept is unclear or incomplete, use reliable online sources ONLY to fill missing keywords or micro-explanations.  
+Do NOT hallucinate detailed explanations or incorrect information.
+
+Return only clean Markdown with headings and bullet points.
+"""
+
+
     
     def __init__(
         self,
@@ -302,38 +369,38 @@ Return only clean, valid Markdown output. Do not include explanations, system te
         if hasattr(uploaded_file, 'state'):
             self._log_debug(f"File processing complete. State: {uploaded_file.state}")
     
-    def summarize_pdf_chunk(
+    def generate_bnv1_chunk(
         self,
         pdf_path: str,
         prompt: Optional[str] = None
     ) -> str:
         """
-        Summarize a PDF chunk using Gemini API.
+        Generate BNV1 (Better Notes Version 1) from a PDF chunk using Gemini API.
         
         Args:
             pdf_path: Path to PDF file
-            prompt: Custom prompt (if None, uses default)
+            prompt: Custom prompt (if None, uses default BNV1 prompt)
             
         Returns:
-            Markdown summary text
+            Markdown BNV1 text
             
         Raises:
-            GeminiClientError: If summarization fails
+            GeminiClientError: If generation fails
         """
-        prompt = prompt or self.DEFAULT_SUMMARIZE_PROMPT
+        prompt = prompt or self.DEFAULT_BNV1_PROMPT
         
         # Upload PDF
         uploaded_file = self.upload_file(pdf_path)
         
         # Generate content
-        self._log_info(f"Generating summary for: {pdf_path}")
+        self._log_info(f"Generating BNV1 for: {pdf_path}")
         
         def _generate():
             if not GEMINI_AVAILABLE:
-                # Placeholder mode - return mock summary
-                self._log_warning("Running in placeholder mode - returning mock summary")
+                # Placeholder mode - return mock BNV1
+                self._log_warning("Running in placeholder mode - returning mock BNV1")
                 return type('Response', (), {
-                    'text': f"# Mock Summary\n\nThis is a placeholder summary for {os.path.basename(pdf_path)}.\n\n## Key Points\n\n- Point 1\n- Point 2\n- Point 3\n\n## Key Takeaways\n\nThis is a mock response."
+                    'text': f"# Mock BNV1\n\nThis is a placeholder BNV1 for {os.path.basename(pdf_path)}.\n\n## Key Points\n\n- Point 1\n- Point 2\n- Point 3\n\n## Quick Recap\n\nThis is a mock response."
                 })()
             
             return self.client.models.generate_content(
@@ -343,13 +410,13 @@ Return only clean, valid Markdown output. Do not include explanations, system te
         
         response = self._retry_with_backoff(
             _generate,
-            f"Summarize {pdf_path}"
+            f"Generate BNV1 {pdf_path}"
         )
         
         # Extract text
-        summary = response.text if hasattr(response, 'text') else str(response)
+        content = response.text if hasattr(response, 'text') else str(response)
         
-        self._log_info(f"Summary generated ({len(summary)} chars)")
+        self._log_info(f"BNV1 generated ({len(content)} chars)")
         
         # Add a small delay after successful API call to avoid rate limits
         if self.request_delay > 0:
@@ -363,7 +430,70 @@ Return only clean, valid Markdown output. Do not include explanations, system te
         except Exception as e:
             self._log_warning(f"Failed to delete uploaded file: {e}")
         
-        return summary
+        return content
+    
+    def generate_qsv1_chunk(
+        self,
+        pdf_path: str,
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Generate QSV1 (Quick Summaries Version 1) from a PDF chunk using Gemini API.
+        
+        Args:
+            pdf_path: Path to PDF file
+            prompt: Custom prompt (if None, uses default QSV1 prompt)
+            
+        Returns:
+            Markdown QSV1 text
+            
+        Raises:
+            GeminiClientError: If generation fails
+        """
+        prompt = prompt or self.DEFAULT_QSV1_PROMPT
+        
+        # Upload PDF
+        uploaded_file = self.upload_file(pdf_path)
+        
+        # Generate content
+        self._log_info(f"Generating QSV1 for: {pdf_path}")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                # Placeholder mode - return mock QSV1
+                self._log_warning("Running in placeholder mode - returning mock QSV1")
+                return type('Response', (), {
+                    'text': f"# Mock QSV1\n\n## Topic 1\n- Keyword 1\n- Keyword 2\n\n## Topic 2\n- Keyword 3\n- Keyword 4"
+                })()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt, uploaded_file]
+            )
+        
+        response = self._retry_with_backoff(
+            _generate,
+            f"Generate QSV1 {pdf_path}"
+        )
+        
+        # Extract text
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        self._log_info(f"QSV1 generated ({len(content)} chars)")
+        
+        # Add a small delay after successful API call to avoid rate limits
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
+        
+        # Clean up uploaded file
+        try:
+            if GEMINI_AVAILABLE and hasattr(uploaded_file, 'name'):
+                self.client.files.delete(name=uploaded_file.name)
+                self._log_debug(f"Deleted uploaded file: {uploaded_file.name}")
+        except Exception as e:
+            self._log_warning(f"Failed to delete uploaded file: {e}")
+        
+        return content
     
     def delete_file(self, file_name: str) -> None:
         """

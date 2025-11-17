@@ -2,8 +2,9 @@
 python-dotenv>=1.0.0
 tqdm>=4.66.0
 
-# PDF processing
+# PDF processing and manipulation
 pypdf>=4.0.0
+PyMuPDF>=1.23.0  # For page counting and semantic chunk extraction
 # Alternative: pikepdf>=8.0.0
 
 # DOCX to PDF conversion (Windows/Mac)
@@ -13,11 +14,13 @@ docx2pdf>=0.1.8; sys_platform == 'win32' or sys_platform == 'darwin'
 # Gemini API
 google-genai>=0.3.0
 
-# Markdown to PDF conversion (choose one or more)
-# Option 1: pypandoc (requires pandoc to be installed separately)
+# Markdown to PDF conversion
+# Option 1: pypandoc + XeLaTeX (RECOMMENDED for best quality)
 pypandoc>=1.13
+# Requires: Pandoc (https://pandoc.org/installing.html)
+# Requires: XeLaTeX (install TeX Live, MiKTeX, or MacTeX)
 
-# Option 2: weasyprint
+# Option 2: weasyprint (fallback)
 markdown>=3.5
 weasyprint>=60.0
 

@@ -360,3 +360,49 @@ def get_extension(filepath: str) -> str:
         File extension (e.g., '.pdf', '.docx')
     """
     return os.path.splitext(filepath)[1].lower()
+
+
+def clean_markdown(markdown_text: str) -> str:
+    """
+    Clean up Markdown output to remove Gemini artifacts and normalize formatting.
+    
+    This function removes:
+    - HTML anchors like <a id="chunk-n">
+    - Chunk headings like "## Chunk 1"
+    - Wrapper code fences like ```md ... ```
+    - Excessive blank lines
+    
+    Args:
+        markdown_text: Raw markdown text to clean
+        
+    Returns:
+        Cleaned markdown text
+    """
+    import re
+    
+    # Remove code fence wrappers that wrap the entire output
+    # Pattern: ```md at start and ``` at end
+    markdown_text = re.sub(r'^```(?:md|markdown)\s*\n', '', markdown_text, flags=re.MULTILINE)
+    markdown_text = re.sub(r'\n```\s*$', '', markdown_text, flags=re.MULTILINE)
+    
+    # Remove HTML anchors like <a id="chunk-1"></a>
+    markdown_text = re.sub(r'<a\s+id=["\']?chunk-\d+["\']?\s*></a>', '', markdown_text, flags=re.IGNORECASE)
+    
+    # Remove chunk heading markers like "## Chunk 1", "# Chunk 1", "Chunk 1", etc.
+    markdown_text = re.sub(r'^#{1,6}\s*Chunk\s+\d+\s*$', '', markdown_text, flags=re.MULTILINE | re.IGNORECASE)
+    markdown_text = re.sub(r'^\*\*Chunk\s+\d+\*\*\s*$', '', markdown_text, flags=re.MULTILINE | re.IGNORECASE)
+    
+    # Remove horizontal rules that immediately follow each other
+    markdown_text = re.sub(r'(\n---+\s*\n)(\s*\n---+\s*\n)+', r'\1', markdown_text)
+    
+    # Reduce excessive blank lines (more than 2) to just 2
+    markdown_text = re.sub(r'\n{4,}', '\n\n\n', markdown_text)
+    
+    # Trim leading and trailing whitespace
+    markdown_text = markdown_text.strip()
+    
+    # Ensure file ends with single newline
+    if markdown_text and not markdown_text.endswith('\n'):
+        markdown_text += '\n'
+    
+    return markdown_text

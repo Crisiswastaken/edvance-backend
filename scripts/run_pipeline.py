@@ -2,7 +2,16 @@
 """AI Study Note Summarizer - Main Pipeline Orchestrator.
 
 This script orchestrates the entire pipeline from DOCX/PDF input to
-final summarized PDF output, with intermediate chunking and API calls.
+BNV1 (Better Notes) or QSV1 (Quick Summaries) PDF output, with intermediate
+semantic chunking and Gemini API calls.
+
+Product Line Architecture:
+  Base PDF → Semantic Chunking → (BNV1 OR QSV1 OR SPQV1)
+  
+Supported Modes:
+  - BNV1: Detailed, improved academic notes
+  - QSV1: Ultra-compressed keyword summaries for exam cramming
+  - SPQV1: (Coming soon) Statistically probable exam questions
 """
 
 import sys
@@ -54,13 +63,25 @@ class Pipeline:
         # Create run directory structure
         self.input_dir = os.path.join(self.run_dir, 'input')
         self.chunks_dir = os.path.join(self.run_dir, 'chunks')
-        self.responses_dir = os.path.join(self.run_dir, 'responses')
         self.output_dir = os.path.join(self.run_dir, 'output')
         self.logs_dir = os.path.join(self.run_dir, 'logs')
         
+        # Mode-specific response directories
+        self.mode = args.mode
+        self.responses_bnv1_dir = os.path.join(self.run_dir, 'responses_bnv1')
+        self.responses_qsv1_dir = os.path.join(self.run_dir, 'responses_qsv1')
+        self.responses_spqv1_dir = os.path.join(self.run_dir, 'responses_spqv1')  # Placeholder
+        
+        # Set active responses directory based on mode
+        if self.mode == 'qsv1':
+            self.responses_dir = self.responses_qsv1_dir
+        else:
+            self.responses_dir = self.responses_bnv1_dir
+        
         # Ensure directories exist
         for directory in [self.input_dir, self.chunks_dir, 
-                         self.responses_dir, self.output_dir, self.logs_dir]:
+                         self.responses_bnv1_dir, self.responses_qsv1_dir,
+                         self.responses_spqv1_dir, self.output_dir, self.logs_dir]:
             ensure_directory(directory)
         
         # Initialize logger
@@ -77,6 +98,7 @@ class Pipeline:
         # Input file paths
         self.input_file = None
         self.base_name = None
+        self.chunk_plan_file = None
         
     def _load_state(self) -> Dict[str, Any]:
         """Load pipeline state from file."""
@@ -197,16 +219,73 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def step_1_5_plan_chunks(self) -> bool:
+        """Step 1.5: Plan intelligent semantic chunk boundaries."""
+        self.logger.log_step("Step 1.5: Plan Semantic Chunks", "START")
+        
+        try:
+            # Output chunk plan file
+            self.chunk_plan_file = os.path.join(
+                self.chunks_dir, 
+                f"{self.base_name}-chunk-plan.json"
+            )
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            cmd_args = [
+                '--input', self.input_file,
+                '--output', self.chunk_plan_file,
+                '--fallback-pages', str(self.args.chunk_pages)
+            ]
+            
+            if api_key:
+                cmd_args.extend(['--api-key', api_key])
+            
+            if not self._run_script('1.5_plan_chunks.py', cmd_args):
+                raise PipelineError("Semantic chunk planning failed")
+            
+            # Load plan to get info
+            chunk_plan = load_json(self.chunk_plan_file)
+            num_chunks = len(chunk_plan.get('chunks', []))
+            method = chunk_plan.get('method', 'unknown')
+            
+            self.logger.info(f"Chunk plan created: {num_chunks} chunks using {method} method")
+            
+            self._update_state('plan_chunks', 'SUCCESS',
+                             chunk_plan=self.chunk_plan_file,
+                             num_chunks=num_chunks,
+                             method=method)
+            
+            self.logger.log_step("Step 1.5: Plan Semantic Chunks", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('plan_chunks', 'FAILED', error=str(e))
+            self.logger.log_step("Step 1.5: Plan Semantic Chunks", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
     def step_2_chunk_pdf(self) -> bool:
-        """Step 2: Chunk PDF into smaller files."""
+        """Step 2: Chunk PDF into smaller files using semantic boundaries."""
         self.logger.log_step("Step 2: Chunk PDF", "START")
         
         try:
-            if not self._run_script('2_chunk_pdf.py', [
+            cmd_args = [
                 '--input', self.input_file,
                 '--output-dir', self.chunks_dir,
                 '--chunk-pages', str(self.args.chunk_pages)
-            ]):
+            ]
+            
+            # Add chunk plan if available
+            if self.chunk_plan_file and os.path.exists(self.chunk_plan_file):
+                cmd_args.extend(['--chunk-plan', self.chunk_plan_file])
+                self.logger.info("Using semantic chunk plan")
+            else:
+                self.logger.info("Using fixed-size chunking")
+            
+            if not self._run_script('2_chunk_pdf.py', cmd_args):
                 raise PipelineError("PDF chunking failed")
             
             # Load manifest to get chunk info
@@ -229,9 +308,10 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
-    def step_3_summarize_chunks(self) -> bool:
-        """Step 3: Summarize each chunk using Gemini API."""
-        self.logger.log_step("Step 3: Summarize Chunks", "START")
+    def step_3_generate_chunks(self) -> bool:
+        """Step 3: Generate BNV1 or QSV1 for each chunk using Gemini API."""
+        mode_name = "BNV1" if self.mode == 'bnv1' else "QSV1"
+        self.logger.log_step(f"Step 3: Generate {mode_name} Chunks", "START")
         
         try:
             # Load manifest
@@ -241,7 +321,7 @@ class Pipeline:
             chunks = manifest['chunks']
             total_chunks = len(chunks)
             
-            self.logger.info(f"Summarizing {total_chunks} chunks...")
+            self.logger.info(f"Generating {mode_name} for {total_chunks} chunks...")
             
             # Get API key from environment variable
             api_key_env = self.args.api_key_env
@@ -275,27 +355,28 @@ class Pipeline:
                 if os.path.exists(response_file):
                     self.logger.info(
                         f"Chunk {chunk_idx}/{total_chunks}: "
-                        f"Already summarized, skipping"
+                        f"Already generated, skipping"
                     )
                     successful += 1
                     continue
                 
                 self.logger.info(
                     f"Chunk {chunk_idx}/{total_chunks}: "
-                    f"Summarizing {os.path.basename(chunk_path)}..."
+                    f"Generating {mode_name} for {os.path.basename(chunk_path)}..."
                 )
                 
                 # Build command args
                 cmd_args = [
                     '--input', chunk_path,
                     '--output', response_file,
-                    '--model', self.args.model
+                    '--model', self.args.model,
+                    '--mode', self.mode
                 ]
                 
                 if api_key:
                     cmd_args.extend(['--api-key', api_key])
                 
-                # Run summarization
+                # Run generation
                 if self._run_script('3_summarize_chunk.py', cmd_args):
                     successful += 1
                     self.logger.info(
@@ -315,32 +396,36 @@ class Pipeline:
                     self.logger.error(
                         f"Chunk {chunk_idx}/{total_chunks}: Failed"
                     )
-                    raise PipelineError(f"Chunk {chunk_idx} summarization failed")
+                    raise PipelineError(f"Chunk {chunk_idx} {mode_name} generation failed")
             
             self.logger.info(
-                f"Summarization complete: {successful} successful, {failed} failed"
+                f"{mode_name} generation complete: {successful} successful, {failed} failed"
             )
             
-            self._update_state('summarize_chunks', 'SUCCESS',
+            state_key = f'generate_{self.mode}_chunks'
+            self._update_state(state_key, 'SUCCESS',
+                             mode=self.mode,
                              total_chunks=total_chunks,
                              successful=successful,
                              failed=failed)
             
-            self.logger.log_step("Step 3: Summarize Chunks", "SUCCESS")
+            self.logger.log_step(f"Step 3: Generate {mode_name} Chunks", "SUCCESS")
             return True
             
         except Exception as e:
-            self._update_state('summarize_chunks', 'FAILED', error=str(e))
-            self.logger.log_step("Step 3: Summarize Chunks", "FAILED")
+            state_key = f'generate_{self.mode}_chunks'
+            self._update_state(state_key, 'FAILED', error=str(e))
+            self.logger.log_step(f"Step 3: Generate {mode_name} Chunks", "FAILED")
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
     def step_4_combine_markdown(self) -> bool:
         """Step 4: Combine response markdown files."""
+        mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
         self.logger.log_step("Step 4: Combine Markdown", "START")
         
         try:
-            output_md = os.path.join(self.output_dir, f"{self.base_name}-r.md")
+            output_md = os.path.join(self.output_dir, f"{self.base_name}{mode_suffix}.md")
             
             if not self._run_script('4_combine_md.py', [
                 '--input-dir', self.responses_dir,
@@ -351,25 +436,29 @@ class Pipeline:
             
             self.logger.info(f"Combined markdown: {output_md}")
             
-            self._update_state('combine_markdown', 'SUCCESS',
+            state_key = f'combine_{self.mode}_markdown'
+            self._update_state(state_key, 'SUCCESS',
+                             mode=self.mode,
                              output_file=output_md)
             
             self.logger.log_step("Step 4: Combine Markdown", "SUCCESS")
             return True
             
         except Exception as e:
-            self._update_state('combine_markdown', 'FAILED', error=str(e))
+            state_key = f'combine_{self.mode}_markdown'
+            self._update_state(state_key, 'FAILED', error=str(e))
             self.logger.log_step("Step 4: Combine Markdown", "FAILED")
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
     def step_5_convert_to_pdf(self) -> bool:
         """Step 5: Convert combined markdown to PDF."""
+        mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
         self.logger.log_step("Step 5: Convert to PDF", "START")
         
         try:
-            input_md = os.path.join(self.output_dir, f"{self.base_name}-r.md")
-            output_pdf = os.path.join(self.output_dir, f"{self.base_name}-r.pdf")
+            input_md = os.path.join(self.output_dir, f"{self.base_name}{mode_suffix}.md")
+            output_pdf = os.path.join(self.output_dir, f"{self.base_name}{mode_suffix}.pdf")
             
             if not self._run_script('5_md_to_pdf.py', [
                 '--input', input_md,
@@ -379,14 +468,17 @@ class Pipeline:
             
             self.logger.info(f"Final PDF created: {output_pdf}")
             
-            self._update_state('convert_to_pdf', 'SUCCESS',
+            state_key = f'convert_{self.mode}_to_pdf'
+            self._update_state(state_key, 'SUCCESS',
+                             mode=self.mode,
                              output_file=output_pdf)
             
             self.logger.log_step("Step 5: Convert to PDF", "SUCCESS")
             return True
             
         except Exception as e:
-            self._update_state('convert_to_pdf', 'FAILED', error=str(e))
+            state_key = f'convert_{self.mode}_to_pdf'
+            self._update_state(state_key, 'FAILED', error=str(e))
             self.logger.log_step("Step 5: Convert to PDF", "FAILED")
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
@@ -433,6 +525,8 @@ class Pipeline:
         self.logger.info("=" * 80)
         self.logger.info(f"Run ID: {self.run_id}")
         self.logger.info(f"Run Directory: {self.run_dir}")
+        mode_name = "BNV1 (Better Notes)" if self.mode == 'bnv1' else "QSV1 (Quick Summaries)"
+        self.logger.info(f"Mode: {mode_name}")
         
         if self.args.resume:
             self.logger.info(f"Resuming previous run: {self.run_id}")
@@ -454,15 +548,23 @@ class Pipeline:
                 if not self.step_1_prepare_input():
                     return False
             
-            # Step 2: Chunk PDF
+            # Step 1.5: Plan semantic chunks
+            if self.args.resume and self.state.get('plan_chunks', {}).get('status') == 'SUCCESS':
+                self.logger.info("Step 1.5: Already completed, skipping")
+                self.chunk_plan_file = self.state['plan_chunks'].get('chunk_plan')
+            else:
+                if not self.step_1_5_plan_chunks():
+                    return False
+            
+            # Step 2: Chunk PDF using semantic boundaries
             if self.args.resume and self.state.get('chunk_pdf', {}).get('status') == 'SUCCESS':
                 self.logger.info("Step 2: Already completed, skipping")
             else:
                 if not self.step_2_chunk_pdf():
                     return False
             
-            # Step 3: Summarize chunks
-            if not self.step_3_summarize_chunks():
+            # Step 3: Generate BNV1/QSV1 chunks
+            if not self.step_3_generate_chunks():
                 return False
             
             # Step 4: Combine markdown
@@ -491,12 +593,13 @@ class Pipeline:
                 self.step_6_cleanup(success=False)
             
             # Print summary
+            mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
             self.logger.info("=" * 80)
             if pipeline_success:
                 self.logger.info("PIPELINE COMPLETED SUCCESSFULLY")
                 self.logger.info(f"Output files in: {self.output_dir}")
-                self.logger.info(f"  - {self.base_name}-r.md")
-                self.logger.info(f"  - {self.base_name}-r.pdf")
+                self.logger.info(f"  - {self.base_name}{mode_suffix}.md")
+                self.logger.info(f"  - {self.base_name}{mode_suffix}.pdf")
             else:
                 self.logger.error("PIPELINE FAILED")
                 self.logger.error(f"Check logs in: {self.logs_dir}")

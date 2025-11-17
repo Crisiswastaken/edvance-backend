@@ -18,22 +18,30 @@ cp .env.example .env
 
 ### Process a Document
 ```bash
-python scripts/run_pipeline.py --input document.pdf
+# Generate BNV1 (Better Notes - detailed)
+python scripts/run_pipeline.py --input document.pdf --mode bnv1
+
+# Generate QSV1 (Quick Summaries - keywords only)
+python scripts/run_pipeline.py --input document.pdf --mode qsv1
 ```
 
 ### Common Options
 ```bash
 # Custom output directory
-python scripts/run_pipeline.py --input file.pdf --output-dir ./my_runs
+python scripts/run_pipeline.py --input file.pdf --mode bnv1 --output-dir ./my_runs
 
 # Different chunk size
-python scripts/run_pipeline.py --input file.pdf --chunk-pages 15
+python scripts/run_pipeline.py --input file.pdf --mode bnv1 --chunk-pages 15
+
+# Generate both BNV1 and QSV1
+python scripts/run_pipeline.py --input file.pdf --mode bnv1
+python scripts/run_pipeline.py --input file.pdf --mode qsv1
 
 # Verbose logging
-python scripts/run_pipeline.py --input file.pdf --verbose
+python scripts/run_pipeline.py --input file.pdf --mode bnv1 --verbose
 
 # Keep intermediate files
-python scripts/run_pipeline.py --input file.pdf --keep-intermediate
+python scripts/run_pipeline.py --input file.pdf --mode bnv1 --keep-intermediate
 
 # Resume failed run
 python scripts/run_pipeline.py --resume run_20251029_143022
@@ -47,11 +55,16 @@ Place your `.docx` or `.pdf` files anywhere, specify with `--input`
 ### Output
 ```
 runs/run_YYYYMMDD_HHMMSS/
+├── responses_bnv1/       # BNV1 chunk responses
+├── responses_qsv1/       # QSV1 chunk responses
+├── responses_spqv1/      # SPQV1 placeholder (future)
 ├── output/
-│   ├── document-r.md    # Final markdown
-│   └── document-r.pdf   # Final PDF
+│   ├── document-bnv1.md    # BNV1 Final markdown
+│   ├── document-bnv1.pdf   # BNV1 Final PDF
+│   ├── document-qsv1.md    # QSV1 Final markdown
+│   └── document-qsv1.pdf   # QSV1 Final PDF
 └── logs/
-    └── pipeline.log     # Execution log
+    └── pipeline.log        # Execution log
 ```
 
 ## Environment Variables
@@ -111,18 +124,21 @@ pip install -r requirements.txt --force-reinstall
 ## Pipeline Steps
 
 1. **Input Preparation** - Copy/convert DOCX to PDF
-2. **Chunking** - Split PDF into 10-page chunks
-3. **Summarization** - Process each chunk with Gemini API
-4. **Combination** - Merge summaries with TOC
-5. **PDF Generation** - Convert final markdown to PDF
-6. **Cleanup** - Remove intermediate files (on success)
+2. **Semantic Chunk Planning** - Analyze document structure for intelligent boundaries
+3. **Chunking** - Split PDF into concept-aware chunks (5-12 pages)
+4. **Generation** - Process each chunk with Gemini API (BNV1 or QSV1 mode)
+5. **Combination** - Merge responses with TOC
+6. **PDF Generation** - Convert final markdown to PDF
+7. **Cleanup** - Remove intermediate files (on success)
 
 ## File Naming
 
 - Input: `document.pdf` or `document.docx`
-- Chunks: `document-c1.pdf`, `document-c2.pdf`, ...
-- Responses: `document-r1.md`, `document-r2.md`, ...
-- Final: `document-r.md`, `document-r.pdf`
+- Chunks: `document-c1.pdf`, `document-c2.pdf`, ... (shared across modes)
+- BNV1 Responses: `document-r1.md`, `document-r2.md`, ... (in `responses_bnv1/`)
+- QSV1 Responses: `document-r1.md`, `document-r2.md`, ... (in `responses_qsv1/`)
+- BNV1 Final: `document-bnv1.md`, `document-bnv1.pdf`
+- QSV1 Final: `document-qsv1.md`, `document-qsv1.pdf`
 
 ## Script Reference
 
@@ -135,8 +151,9 @@ python scripts/1_convert_docx_to_pdf.py --input file.docx --output file.pdf
 # Chunk PDF
 python scripts/2_chunk_pdf.py --input file.pdf --output-dir ./chunks
 
-# Summarize chunk
-python scripts/3_summarize_chunk.py --input chunk.pdf --output summary.md
+# Generate BNV1 or QSV1 chunk
+python scripts/3_summarize_chunk.py --input chunk.pdf --output bnv1.md --mode bnv1
+python scripts/3_summarize_chunk.py --input chunk.pdf --output qsv1.md --mode qsv1
 
 # Combine markdown files
 python scripts/4_combine_md.py --input-dir ./responses --output combined.md --base-name doc

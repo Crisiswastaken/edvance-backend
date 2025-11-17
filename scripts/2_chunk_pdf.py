@@ -28,7 +28,8 @@ except ImportError:
 def chunk_pdf(
     input_path: str,
     output_dir: str,
-    pages_per_chunk: int = 10
+    pages_per_chunk: int = 10,
+    chunk_plan_path: str = None
 ) -> Tuple[List[str], str]:
     """
     Chunk a PDF file into smaller PDF files.
@@ -36,7 +37,8 @@ def chunk_pdf(
     Args:
         input_path: Input PDF file path
         output_dir: Output directory for chunks
-        pages_per_chunk: Number of pages per chunk
+        pages_per_chunk: Number of pages per chunk (used if chunk_plan_path is None)
+        chunk_plan_path: Optional path to JSON file with semantic chunk boundaries
         
     Returns:
         Tuple of (list of chunk file paths, manifest file path)
@@ -49,7 +51,6 @@ def chunk_pdf(
         sys.exit(1)
     
     logging.info(f"Chunking PDF: {input_path}")
-    logging.info(f"Pages per chunk: {pages_per_chunk}")
     
     # Validate input
     if not os.path.exists(input_path):
@@ -66,9 +67,14 @@ def chunk_pdf(
         
         logging.info(f"Total pages: {num_pages}")
         
-        # Calculate number of chunks
-        num_chunks = (num_pages + pages_per_chunk - 1) // pages_per_chunk
-        logging.info(f"Creating {num_chunks} chunks")
+        # Load chunk plan if provided
+        chunk_boundaries = None
+        if chunk_plan_path and os.path.exists(chunk_plan_path):
+            from utils.file_utils import load_json
+            chunk_plan = load_json(chunk_plan_path)
+            chunk_boundaries = chunk_plan.get('chunks', [])
+            logging.info(f"Using semantic chunk plan from: {chunk_plan_path}")
+            logging.info(f"Plan method: {chunk_plan.get('method', 'unknown')}")
         
         # Get base name for output files
         base_name = get_base_name(input_path, include_ext=False)
@@ -76,41 +82,89 @@ def chunk_pdf(
         # Track chunk information
         chunks = []
         
-        # Create chunks
-        for chunk_idx in range(num_chunks):
-            start_page = chunk_idx * pages_per_chunk
-            end_page = min(start_page + pages_per_chunk, num_pages)
+        # Create chunks based on plan or fixed size
+        if chunk_boundaries:
+            # Use semantic boundaries from plan
+            num_chunks = len(chunk_boundaries)
+            logging.info(f"Creating {num_chunks} semantic chunks")
             
-            # Create chunk filename
-            chunk_filename = f"{base_name}-c{chunk_idx + 1}.pdf"
-            chunk_path = os.path.join(output_dir, chunk_filename)
+            for chunk_info in chunk_boundaries:
+                chunk_idx = chunk_info['chunk'] - 1  # Convert to 0-indexed
+                start_page = chunk_info['start'] - 1  # Convert to 0-indexed
+                end_page = chunk_info['end']  # end is inclusive in plan, exclusive in our loop
+                topic = chunk_info.get('topic', '')
+                
+                # Create chunk filename
+                chunk_filename = f"{base_name}-c{chunk_idx + 1}.pdf"
+                chunk_path = os.path.join(output_dir, chunk_filename)
+                
+                # Create writer for this chunk
+                writer = PdfWriter()
+                
+                # Add pages to chunk
+                for page_num in range(start_page, end_page):
+                    writer.add_page(reader.pages[page_num])
+                
+                # Write chunk PDF
+                with open(chunk_path, 'wb') as output_file:
+                    writer.write(output_file)
+                
+                chunk_data = {
+                    'chunk_index': chunk_idx + 1,
+                    'filename': chunk_filename,
+                    'path': chunk_path,
+                    'start_page': start_page + 1,  # 1-indexed for humans
+                    'end_page': end_page,
+                    'num_pages': end_page - start_page,
+                    'topic': topic
+                }
+                
+                chunks.append(chunk_data)
+                
+                logging.info(
+                    f"Created chunk {chunk_idx + 1}/{num_chunks}: "
+                    f"{chunk_filename} (pages {start_page + 1}-{end_page}) - {topic}"
+                )
+        else:
+            # Use fixed-size chunking
+            logging.info(f"Pages per chunk: {pages_per_chunk}")
+            num_chunks = (num_pages + pages_per_chunk - 1) // pages_per_chunk
+            logging.info(f"Creating {num_chunks} fixed-size chunks")
             
-            # Create writer for this chunk
-            writer = PdfWriter()
-            
-            # Add pages to chunk
-            for page_num in range(start_page, end_page):
-                writer.add_page(reader.pages[page_num])
-            
-            # Write chunk PDF
-            with open(chunk_path, 'wb') as output_file:
-                writer.write(output_file)
-            
-            chunk_info = {
-                'chunk_index': chunk_idx + 1,
-                'filename': chunk_filename,
-                'path': chunk_path,
-                'start_page': start_page + 1,  # 1-indexed for humans
-                'end_page': end_page,
-                'num_pages': end_page - start_page
-            }
-            
-            chunks.append(chunk_info)
-            
-            logging.info(
-                f"Created chunk {chunk_idx + 1}/{num_chunks}: "
-                f"{chunk_filename} (pages {start_page + 1}-{end_page})"
-            )
+            for chunk_idx in range(num_chunks):
+                start_page = chunk_idx * pages_per_chunk
+                end_page = min(start_page + pages_per_chunk, num_pages)
+                
+                # Create chunk filename
+                chunk_filename = f"{base_name}-c{chunk_idx + 1}.pdf"
+                chunk_path = os.path.join(output_dir, chunk_filename)
+                
+                # Create writer for this chunk
+                writer = PdfWriter()
+                
+                # Add pages to chunk
+                for page_num in range(start_page, end_page):
+                    writer.add_page(reader.pages[page_num])
+                
+                # Write chunk PDF
+                with open(chunk_path, 'wb') as output_file:
+                    writer.write(output_file)
+                
+                chunk_data = {
+                    'chunk_index': chunk_idx + 1,
+                    'filename': chunk_filename,
+                    'path': chunk_path,
+                    'start_page': start_page + 1,  # 1-indexed for humans
+                    'end_page': end_page,
+                    'num_pages': end_page - start_page
+                }
+                
+                chunks.append(chunk_data)
+                
+                logging.info(
+                    f"Created chunk {chunk_idx + 1}/{num_chunks}: "
+                    f"{chunk_filename} (pages {start_page + 1}-{end_page})"
+                )
         
         # Create manifest
         manifest = {
@@ -142,7 +196,10 @@ def main():
     
     args = parse_chunk_args()
     
-    chunk_pdf(args.input, args.output_dir, args.chunk_pages)
+    # Check if chunk-plan argument exists
+    chunk_plan = getattr(args, 'chunk_plan', None)
+    
+    chunk_pdf(args.input, args.output_dir, args.chunk_pages, chunk_plan)
     
     sys.exit(0)
 

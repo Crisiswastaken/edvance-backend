@@ -91,6 +91,15 @@ Examples:
         metavar='SECONDS'
     )
     
+    # Pipeline mode
+    parser.add_argument(
+        '--mode',
+        type=str,
+        choices=['bnv1', 'qsv1'],
+        default='bnv1',
+        help='Generation mode: bnv1 (Better Notes) or qsv1 (Quick Summaries) (default: bnv1)'
+    )
+    
     # Behavior flags
     parser.add_argument(
         '--keep-intermediate',
@@ -173,16 +182,22 @@ def parse_chunk_args():
         '--chunk-pages',
         type=int,
         default=10,
-        help='Pages per chunk (default: 10)'
+        help='Pages per chunk (default: 10, used if --chunk-plan not provided)'
+    )
+    
+    parser.add_argument(
+        '--chunk-plan',
+        type=str,
+        help='Path to JSON file with semantic chunk boundaries'
     )
     
     return parser.parse_args()
 
 
-def parse_summarize_args():
-    """Parse arguments for chunk summarization script."""
+def parse_generate_args():
+    """Parse arguments for chunk generation script (BNV1/QSV1)."""
     parser = argparse.ArgumentParser(
-        description='Summarize a PDF chunk using Gemini API'
+        description='Generate BNV1 or QSV1 from a PDF chunk using Gemini API'
     )
     
     parser.add_argument(
@@ -210,6 +225,14 @@ def parse_summarize_args():
         type=str,
         default='gemini-2.0-flash-001',
         help='Gemini model name (default: gemini-2.0-flash-001)'
+    )
+    
+    parser.add_argument(
+        '--mode',
+        type=str,
+        choices=['bnv1', 'qsv1'],
+        default='bnv1',
+        help='Generation mode: bnv1 (Better Notes) or qsv1 (Quick Summaries) (default: bnv1)'
     )
     
     return parser.parse_args()
@@ -291,6 +314,42 @@ def parse_cleanup_args():
         '--keep-intermediate',
         action='store_true',
         help='Keep intermediate files even on success'
+    )
+    
+    return parser.parse_args()
+
+
+def parse_plan_chunks_args():
+    """Parse arguments for semantic chunk planning script."""
+    parser = argparse.ArgumentParser(
+        description='Plan intelligent chunk boundaries using Gemini API'
+    )
+    
+    parser.add_argument(
+        '--input',
+        type=str,
+        required=True,
+        help='Input PDF file path'
+    )
+    
+    parser.add_argument(
+        '--output',
+        type=str,
+        required=True,
+        help='Output JSON file path for chunk plan'
+    )
+    
+    parser.add_argument(
+        '--api-key',
+        type=str,
+        help='Gemini API key (or set GEMINI_API_KEY env var)'
+    )
+    
+    parser.add_argument(
+        '--fallback-pages',
+        type=int,
+        default=10,
+        help='Pages per chunk for fallback heuristic (default: 10)'
     )
     
     return parser.parse_args()

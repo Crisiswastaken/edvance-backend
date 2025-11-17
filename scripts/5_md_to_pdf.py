@@ -19,7 +19,7 @@ import logging
 
 def convert_with_pypandoc(input_path: str, output_path: str) -> bool:
     """
-    Convert markdown to PDF using pypandoc.
+    Convert markdown to PDF using pypandoc with XeLaTeX engine.
     
     Args:
         input_path: Input markdown file path
@@ -33,34 +33,42 @@ def convert_with_pypandoc(input_path: str, output_path: str) -> bool:
         
         # Check if pandoc is installed
         try:
-            pypandoc.get_pandoc_version()
+            pandoc_version = pypandoc.get_pandoc_version()
+            logging.info(f"Found Pandoc version: {pandoc_version}")
         except OSError:
             logging.error(
                 "Pandoc not installed. Install from https://pandoc.org/installing.html"
             )
             return False
         
-        logging.info("Converting with pypandoc...")
+        logging.info("Converting with pypandoc + XeLaTeX...")
         
-        # Convert with pypandoc
+        # Convert with pypandoc using XeLaTeX for high-quality output
         pypandoc.convert_file(
             input_path,
             'pdf',
             outputfile=output_path,
             extra_args=[
-                '--pdf-engine=xelatex',  # or pdflatex, wkhtmltopdf
+                '--pdf-engine=xelatex',
+                '--toc',  # Generate table of contents
                 '-V', 'geometry:margin=1in',
-                '--highlight-style=tango'
+                '-V', 'fontsize=11pt',
+                '-V', 'mainfont=DejaVu Serif',
+                '-V', 'monofont=DejaVu Sans Mono',
+                '--highlight-style=tango',
+                '--wrap=auto'  # Enable automatic line wrapping
             ]
         )
         
+        logging.info("Conversion successful with XeLaTeX")
         return True
         
     except ImportError:
-        logging.warning("pypandoc not installed")
+        logging.warning("pypandoc not installed. Install with: pip install pypandoc")
         return False
     except Exception as e:
-        logging.error(f"pypandoc conversion failed: {e}")
+        logging.error(f"pypandoc conversion failed: {e}", exc_info=True)
+        logging.info("This may be due to missing XeLaTeX. Ensure you have a TeX distribution installed.")
         return False
 
 

@@ -2,7 +2,7 @@
 """Combine markdown response files into a single document.
 
 This script concatenates multiple markdown response files in order,
-adds a table of contents, and creates chunk separators.
+cleans up artifacts, adds a table of contents, and ensures proper formatting.
 """
 
 import sys
@@ -15,7 +15,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from utils.cli_args import parse_combine_args
 from utils.logging import setup_basic_logging
-from utils.file_utils import atomic_write_text, list_files
+from utils.file_utils import atomic_write_text, list_files, clean_markdown
 import logging
 
 
@@ -29,33 +29,47 @@ def extract_title(markdown_text: str) -> str:
     Returns:
         Title string or "Untitled Section"
     """
-    # Look for first H1 or H2 heading
-    match = re.search(r'^#{1,2}\s+(.+)$', markdown_text, re.MULTILINE)
+    # Look for first H2 or H3 heading (skip H1 as it's usually document title)
+    match = re.search(r'^#{2,3}\s+(.+)$', markdown_text, re.MULTILINE)
     if match:
         return match.group(1).strip()
+    
+    # Fallback to H1 if no H2/H3 found
+    match = re.search(r'^#\s+(.+)$', markdown_text, re.MULTILINE)
+    if match:
+        return match.group(1).strip()
+    
     return "Untitled Section"
 
 
-def generate_toc(chunks: List[dict]) -> str:
+def generate_toc(chunks: List[dict], document_title: str = None) -> str:
     """
     Generate a table of contents from chunk information.
     
     Args:
         chunks: List of chunk dictionaries with 'title' and 'chunk_num'
+        document_title: Optional document title
         
     Returns:
         Markdown table of contents
     """
-    toc_lines = [
-        "# Table of Contents\n",
+    toc_lines = []
+    
+    # Add document title if provided
+    if document_title:
+        toc_lines.append(f"# {document_title}\n")
+    
+    toc_lines.extend([
+        "## Table of Contents\n",
         ""
-    ]
+    ])
     
     for chunk in chunks:
         chunk_num = chunk['chunk_num']
         title = chunk['title']
-        # Create anchor link
-        anchor = f"chunk-{chunk_num}"
+        # Create anchor link (sanitize title for anchor)
+        anchor = re.sub(r'[^\w\s-]', '', title.lower())
+        anchor = re.sub(r'[-\s]+', '-', anchor)
         toc_lines.append(f"{chunk_num}. [{title}](#{anchor})")
     
     toc_lines.append("\n---\n")
@@ -103,26 +117,42 @@ def combine_markdown_files(
     logging.info(f"Found {len(response_files)} response files")
     
     try:
-        # Read all chunks and extract titles
+        # Read all chunks and clean content
         chunks_data = []
+        seen_titles = set()
         
         for idx, filepath in enumerate(response_files, start=1):
             logging.info(f"Reading chunk {idx}: {os.path.basename(filepath)}")
             
             with open(filepath, 'r', encoding='utf-8') as f:
-                content = f.read()
+                raw_content = f.read()
             
-            title = extract_title(content)
+            # Clean the markdown
+            cleaned_content = clean_markdown(raw_content)
+            
+            # Extract title
+            title = extract_title(cleaned_content)
+            
+            # Deduplicate title if seen before
+            original_title = title
+            counter = 2
+            while title in seen_titles:
+                title = f"{original_title} ({counter})"
+                counter += 1
+            seen_titles.add(title)
             
             chunks_data.append({
                 'chunk_num': idx,
                 'filepath': filepath,
                 'title': title,
-                'content': content
+                'content': cleaned_content
             })
         
+        # Extract document title from first chunk or use base name
+        document_title = extract_title(chunks_data[0]['content']) if chunks_data else base_name.replace('_', ' ').title()
+        
         # Generate table of contents
-        toc = generate_toc(chunks_data)
+        toc = generate_toc(chunks_data, document_title)
         
         # Combine content
         combined_parts = [toc]
@@ -130,20 +160,25 @@ def combine_markdown_files(
         for chunk in chunks_data:
             chunk_num = chunk['chunk_num']
             content = chunk['content']
+            title = chunk['title']
             
-            # Add separator and anchor
-            separator = f"\n\n---\n\n<a id=\"chunk-{chunk_num}\"></a>\n\n"
-            separator += f"## Chunk {chunk_num}\n\n"
+            # Add separator between chunks
+            if chunk_num > 1:
+                combined_parts.append("\n\n---\n\n")
             
-            combined_parts.append(separator)
+            # Remove top-level H1 from chunk content if it duplicates document title
+            content_lines = content.split('\n')
+            if content_lines and content_lines[0].startswith('# '):
+                # Remove first line if it's an H1
+                content = '\n'.join(content_lines[1:]).lstrip()
+            
             combined_parts.append(content)
-        
-        # Add footer
-        footer = f"\n\n---\n\n*Combined from {len(chunks_data)} chunks*\n"
-        combined_parts.append(footer)
         
         # Join all parts
         combined_content = "".join(combined_parts)
+        
+        # Final cleanup pass
+        combined_content = clean_markdown(combined_content)
         
         # Write output
         atomic_write_text(output_path, combined_content)
