@@ -81,22 +81,48 @@ def cleanup_intermediate_files(
                 safe_remove_dir(chunks_dir)
                 logging.debug(f"Removed empty directory: chunks/")
         
-        # Clean up responses directory
-        responses_dir = os.path.join(run_dir, 'responses')
-        if os.path.exists(responses_dir):
-            # List files before removal
-            response_files = list_files(responses_dir, '*.md')
+        # Clean up responses directories (all modes)
+        response_dirs = [
+            'responses',  # Legacy directory
+            'responses_bnv1',
+            'responses_qsv1',
+            'responses_spqv1'
+        ]
+        
+        for dir_name in response_dirs:
+            responses_dir = os.path.join(run_dir, dir_name)
+            if not os.path.exists(responses_dir):
+                continue
             
-            logging.info(f"Removing {len(response_files)} response markdown files...")
-            for filepath in response_files:
-                if safe_remove(filepath):
-                    removed_count += 1
-                    logging.debug(f"Removed: {os.path.basename(filepath)}")
+            # List files before removal
+            response_md_files = list_files(responses_dir, '*.md')
+            response_json_files = list_files(responses_dir, '*.json')
+            
+            # Remove markdown response files
+            if response_md_files:
+                logging.info(f"Removing {len(response_md_files)} response markdown files from {dir_name}/...")
+                for filepath in response_md_files:
+                    if safe_remove(filepath):
+                        removed_count += 1
+                        logging.debug(f"Removed: {os.path.basename(filepath)}")
+            
+            # Remove JSON response files (SPQV1 intermediate files)
+            if response_json_files:
+                logging.info(f"Removing {len(response_json_files)} response JSON files from {dir_name}/...")
+                for filepath in response_json_files:
+                    # Keep final output files, only remove intermediate files
+                    basename = os.path.basename(filepath)
+                    # Remove chunk responses (e.g., doc-r1.json, doc-r2.json)
+                    # and intermediate files (doc-combined-aux.json, doc-questions.json)
+                    if '-r' in basename or 'combined-aux' in basename or 'questions.json' in basename:
+                        if safe_remove(filepath):
+                            removed_count += 1
+                            logging.debug(f"Removed: {basename}")
             
             # Remove empty directory
             if not list_files(responses_dir, '*'):
                 safe_remove_dir(responses_dir)
-                logging.debug(f"Removed empty directory: responses/")
+                logging.debug(f"Removed empty directory: {dir_name}/")
         
         logging.info(f"Cleanup complete: {removed_count} files removed")
         logging.info("Kept: input/, output/, logs/")

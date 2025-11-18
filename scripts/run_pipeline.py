@@ -19,6 +19,7 @@ import os
 import subprocess
 import shutil
 import time
+import json
 from pathlib import Path
 from typing import Optional, Dict, Any
 
@@ -75,6 +76,8 @@ class Pipeline:
         # Set active responses directory based on mode
         if self.mode == 'qsv1':
             self.responses_dir = self.responses_qsv1_dir
+        elif self.mode == 'spqv1':
+            self.responses_dir = self.responses_spqv1_dir
         else:
             self.responses_dir = self.responses_bnv1_dir
         
@@ -419,6 +422,161 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def step_3_generate_spqv1_chunks(self) -> bool:
+        """Step 3 (SPQV1): Extract answer units (AUX) from each chunk using Gemini API."""
+        self.logger.log_step("Step 3: Generate SPQV1 AUX", "START")
+        
+        try:
+            # Load manifest
+            manifest_path = os.path.join(self.chunks_dir, f"{self.base_name}-manifest.json")
+            manifest = load_json(manifest_path)
+            
+            chunks = manifest['chunks']
+            total_chunks = len(chunks)
+            
+            self.logger.info(f"Generating SPQV1 AUX for {total_chunks} chunks...")
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            if not api_key:
+                self.logger.warning(
+                    f"API key not found in environment variable: {api_key_env}"
+                )
+                self.logger.warning("Running in placeholder mode")
+            
+            # Process each chunk
+            successful = 0
+            failed = 0
+            
+            # Rate limiting delay between API requests
+            delay_between_chunks = getattr(self.args, 'api_delay', 2.0)
+            
+            for i, chunk in enumerate(chunks):
+                chunk_idx = chunk['chunk_index']
+                chunk_path = chunk['path']
+                
+                # Output response file (JSON)
+                response_file = os.path.join(
+                    self.responses_dir,
+                    f"{self.base_name}-r{chunk_idx}.json"
+                )
+                
+                # Skip if already exists (resumable)
+                if os.path.exists(response_file):
+                    self.logger.info(
+                        f"Chunk {chunk_idx}/{total_chunks}: "
+                        f"Already generated, skipping"
+                    )
+                    successful += 1
+                    continue
+                
+                self.logger.info(
+                    f"Chunk {chunk_idx}/{total_chunks}: "
+                    f"Generating SPQV1 AUX for {os.path.basename(chunk_path)}..."
+                )
+                
+                # Prepare chunk info for the script
+                chunk_info = {
+                    'start_page': chunk.get('start_page', 1),
+                    'end_page': chunk.get('end_page', 10),
+                    'topic': chunk.get('topic', 'Unknown')
+                }
+                chunk_info_json = json.dumps(chunk_info)
+                
+                # Build command args
+                cmd_args = [
+                    '--input', chunk_path,
+                    '--output', response_file,
+                    '--chunk-index', str(chunk_idx),
+                    '--chunk-info', chunk_info_json,
+                    '--model', self.args.model
+                ]
+                
+                if api_key:
+                    cmd_args.extend(['--api-key', api_key])
+                
+                # Run generation
+                if self._run_script('3_generate_spqv1_aux.py', cmd_args):
+                    successful += 1
+                    self.logger.info(
+                        f"Chunk {chunk_idx}/{total_chunks}: Success"
+                    )
+                    
+                    # Add delay between API requests
+                    if i < len(chunks) - 1 and delay_between_chunks > 0:
+                        self.logger.info(
+                            f"Waiting {delay_between_chunks}s before next request "
+                            f"(rate limit protection)..."
+                        )
+                        time.sleep(delay_between_chunks)
+                else:
+                    failed += 1
+                    self.logger.error(
+                        f"Chunk {chunk_idx}/{total_chunks}: Failed"
+                    )
+                    raise PipelineError(f"Chunk {chunk_idx} SPQV1 AUX generation failed")
+            
+            self.logger.info(
+                f"SPQV1 AUX generation complete: {successful} successful, {failed} failed"
+            )
+            
+            self._update_state('generate_spqv1_chunks', 'SUCCESS',
+                             mode='spqv1',
+                             total_chunks=total_chunks,
+                             successful=successful,
+                             failed=failed)
+            
+            self.logger.log_step("Step 3: Generate SPQV1 AUX", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('generate_spqv1_chunks', 'FAILED', error=str(e))
+            self.logger.log_step("Step 3: Generate SPQV1 AUX", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_4_generate_spqv1_questions(self) -> bool:
+        """Step 4 (SPQV1): Combine AUX, filter, generate questions, and format markdown."""
+        self.logger.log_step("Step 4: Generate SPQV1 Questions", "START")
+        
+        try:
+            output_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1.md")
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            cmd_args = [
+                '--responses-dir', self.responses_dir,
+                '--output', output_md,
+                '--base-name', self.base_name,
+                '--model', self.args.model,
+                '--save-intermediate'  # Save intermediate files for debugging
+            ]
+            
+            if api_key:
+                cmd_args.extend(['--api-key', api_key])
+            
+            if not self._run_script('4_generate_spqv1_questions.py', cmd_args):
+                raise PipelineError("SPQV1 question generation failed")
+            
+            self.logger.info(f"SPQV1 questions markdown: {output_md}")
+            
+            self._update_state('generate_spqv1_questions', 'SUCCESS',
+                             mode='spqv1',
+                             output_file=output_md)
+            
+            self.logger.log_step("Step 4: Generate SPQV1 Questions", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('generate_spqv1_questions', 'FAILED', error=str(e))
+            self.logger.log_step("Step 4: Generate SPQV1 Questions", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
     def step_4_combine_markdown(self) -> bool:
         """Step 4: Combine response markdown files."""
         mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
@@ -563,13 +721,21 @@ class Pipeline:
                 if not self.step_2_chunk_pdf():
                     return False
             
-            # Step 3: Generate BNV1/QSV1 chunks
-            if not self.step_3_generate_chunks():
-                return False
-            
-            # Step 4: Combine markdown
-            if not self.step_4_combine_markdown():
-                return False
+            # Step 3 & 4: Mode-specific processing
+            if self.mode == 'spqv1':
+                # SPQV1 mode: Extract AUX then generate questions
+                if not self.step_3_generate_spqv1_chunks():
+                    return False
+                
+                if not self.step_4_generate_spqv1_questions():
+                    return False
+            else:
+                # BNV1/QSV1 mode: Generate notes then combine
+                if not self.step_3_generate_chunks():
+                    return False
+                
+                if not self.step_4_combine_markdown():
+                    return False
             
             # Step 5: Convert to PDF
             if not self.step_5_convert_to_pdf():
