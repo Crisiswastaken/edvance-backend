@@ -1,12 +1,8 @@
-Awesome — here’s an **extremely polished, implementation-ready SPQV1 algorithm** that combines your page-cutting + PDF-attachment approach with the scoring, reverse-engineering, and validation improvements we discussed. It’s written for direct copy into your repo docs or handed to Copilot to implement.
 
-I keep it concrete: JSON schemas, exact Gemini prompt templates (for each stage), scoring math, selection heuristics, file outputs, safety guards, and practical engineering notes. This will let you implement SPQV1 with confidence.
-
----
 
 # SPQV1 — Polished Algorithm & Pipeline Specification
 
-**Goal:** From a base PDF (BNV1 + original notes), produce a *high-confidence, compact set* of 5-mark and 10-mark exam questions (SPQV1). We do this by: (A) extracting all exam-answerable *answers*, (B) filtering to the most probable topics, (C) reverse-generating canonical direct questions, and (D) producing alternate phrasings — all while using Gemini’s PDF upload capability for best extraction fidelity.
+**Goal:** From a base PDF , produce a *high-confidence, compact set* of 5-mark and 10-mark exam questions (SPQV1). We do this by: (A) extracting all exam-answerable *answers*, (B) filtering to the most probable topics, (C) reverse-generating canonical direct questions, and (D) producing alternate phrasings — all while using Gemini’s PDF upload capability for best extraction fidelity.
 
 ---
 
@@ -42,10 +38,7 @@ I keep it concrete: JSON schemas, exact Gemini prompt templates (for each stage)
     {
       "id": "T001",
       "title": "Process State Model",
-      "summary": "Concise 2-3 sentence canonical answer summary.",
       "page_range": "12-14",
-      "estimated_5m_words": 60,
-      "estimated_10m_words": 180,
       "tags": ["process", "diagram", "core"],
       "metrics": {
         "concept_weight": 0.92,
@@ -68,6 +61,31 @@ I keep it concrete: JSON schemas, exact Gemini prompt templates (for each stage)
 ### 2) Filtered AUX (after filter pass)
 
 Same structure but reduced `topics` array and updated `page_range` if recombined.
+```json
+{
+  "topics": [
+    {
+      "id": "T001",
+      "title": "Process State Model",
+      "page_range": "12-14",
+      "tags": ["process", "diagram", "core"],
+      "metrics": {
+        "concept_weight": 0.92,
+        "content_density": 0.88,
+        "dependency_weight": 0.76,
+        "diagram_relevance": 0.91,
+        "explanation_length_score": 0.84,
+        "past_paper_signal": 0.79,
+        "stability_score": 0.88,
+        "fanout_score": 0.83,
+        "instructor_emphasis_score": 0.81
+      },
+      "overall_score": 0.89
+    },
+    ...
+  ]
+}
+```
 
 ### 3) Question Candidate object (post-question-generation)
 
@@ -78,10 +96,6 @@ Same structure but reduced `topics` array and updated `page_range` if recombined
   "marks": 10,
   "canonical_question": "Explain the Process State Model with a labeled diagram.",
   "alternate_phrasings": ["Describe process states and transitions with a diagram.","Explain process state model and context-switching."],
-  "diagram_required": true,
-  "model_answer_10m": "Full canonical 10m answer text...",
-  "model_answer_5m": "Condensed 5m answer text...",
-  "mark_map": ["Definition (2m)","States list (3m)","State transitions (2m)","Diagram labels (3m)"],
   "score_metrics": {
     "concept_importance": 0.92,
     "content_density": 0.88,
@@ -101,7 +115,7 @@ Same structure but reduced `topics` array and updated `page_range` if recombined
 ### Step 0 — Inputs & env
 
 * Input: `main.pdf` or `main.docx` (if docx, convert to pdf first).
-* BNV1: existing improved notes (`<base>-bnv1.pdf`/`.md`) — recommended to accompany the original PDF. SPQV1 will primarily use `main.pdf` (original) but BNV1 can be provided as a secondary input for grounding canonical answers.
+* SPQV1 will primarily use `main.pdf` (original) 
 * Config flags: `--spqv1`, `--enrich-web` (bool), `--target-time` (minutes for student to study), `--max-questions` (hard cap).
 * Run folder layout: `runs/<run-id>/input`, `runs/<run-id>/responses_spqv1/`, `runs/<run-id>/temp/`, `output/`.
 
@@ -120,15 +134,36 @@ Your task: identify every self-contained exam-answerable unit (atomic answers) s
 For each unit, return a JSON object with:
 - id: unique id
 - title: short label
-- summary: 2–3 sentence canonical answer
 - page_range: the start-end pages where this unit is located (1-indexed)
-- estimated_5m_words: words needed for a good 5m answer
-- estimated_10m_words: words needed for a good 10m answer
 - tags: ["definition","algorithm","diagram","comparison","list","cause-effect",...]
 - metrics: { concept_weight, content_density, dependency_weight, diagram_relevance, explanation_length_score, past_paper_signal, stability_score, fanout_score, instructor_emphasis_score } each in [0,1]
 - overall_score: composite in [0,1]
 
-Return only valid JSON with a top-level key "topics": [ ... ].
+Return only valid JSON with this exact structure:
+{
+  "topics": [
+    {
+      "id": "T001",
+      "title": "Process State Model",
+      "page_range": "12-14",
+      "tags": ["process", "diagram", "core"],
+      "metrics": {
+        "concept_weight": 0.92,
+        "content_density": 0.88,
+        "dependency_weight": 0.76,
+        "diagram_relevance": 0.91,
+        "explanation_length_score": 0.84,
+        "past_paper_signal": 0.79,
+        "stability_score": 0.88,
+        "fanout_score": 0.83,
+        "instructor_emphasis_score": 0.81
+      },
+      "overall_score": 0.89
+    },
+    ...
+  ]
+}
+
 Notes:
 - Use both the PDF content and reliable online sources to compute concept importance/stability, but DO NOT invent facts for canonical answers.
 - Page ranges must be accurate; if a concept spans multiple non-contiguous pages, provide the minimal covering range (e.g., "12-18").
@@ -196,14 +231,26 @@ Return only valid JSON.
 ```
 You are an exam-question generator. I will attach a focused PDF that contains high-probability exam topics. 
 For each topic present, generate:
-- one canonical 10-mark direct question (should require the full canonical answer and diagram if applicable),
+- one canonical 10-mark direct question,
 - one canonical 5-mark direct question (concise variant),
-- a model 10m answer (~120–250 words),
-- a model 5m answer (~40–80 words),
-- a mark_map: ordered bullet points indicating how marks would be allocated (3–8 points),
-- flags: diagram_required (true/false)
-
-Return JSON: [ { topic_id, q10, q5, model_10m, model_5m, mark_map, diagram_required } ... ]
+- list of 2–4 alternate exam-style phrasings that test the same answer. Keep marks the same, do not change the required answer
+Return the exact json sctructure:
+{
+  "question_id": "Q001",
+  "topic_id": "T001",
+  "marks": 10,
+  "canonical_question": "Explain the Process State Model with a labeled diagram.",
+  "alternate_phrasings": ["Describe process states and transitions with a diagram.","Explain process state model and context-switching."],
+  "score_metrics": {
+    "concept_importance": 0.92,
+    "content_density": 0.88,
+    "dependency_centrality": 0.76,
+    "exam_friendliness": 0.86,
+    "past_pattern_signal": 0.78,
+    "redundancy_overlap": 0.12,
+    "composite_score": 0.87
+  }
+}
 
 Ensure each question is fully answerable from the material in the attached PDF and the model answers cover required marks.
 Do NOT include extraneous topics. Return only JSON.
@@ -211,26 +258,10 @@ Do NOT include extraneous topics. Return only JSON.
 
 **Output:** `runs/<run-id>/responses_spqv1/<base>-spqv1-questions.json`
 
----
-
-### Step 6 — Generate N alternate phrasings per direct question (indirect variants)
-
-**Action:** For each canonical question, generate 2–4 alternate phrasings that require the same model answer.
-
-**Gemini Prompt — Alternate Phrasings**
-
-```
-For each canonical question provided, generate 2–4 alternate exam-style phrasings that test the same answer. 
-Keep marks the same, do not change the required answer. Provide JSON:
-{ "canonical_question": "...", "alternates": ["...", "..."] }
-Return only JSON.
-```
-
-**Output:** `runs/<run-id>/responses_spqv1/<base>-spqv1-variants.json`
 
 ---
 
-### Step 7 — Scoring, Ranking & Selection (deterministic)
+### Step 6 — Scoring, Ranking & Selection (deterministic)
 
 **Action:** Compute composite scores for all generated question candidates (if any duplication, cluster them). Use the scoring formula:
 
@@ -261,32 +292,8 @@ w1=0.20, w2=0.12, w3=0.13, w4=0.15, w5=0.10, w6=0.10, w7=0.14, w8=0.06
 
 ---
 
-### Step 8 — Validation & QA pass
 
-**Action:** Send the selected top candidates + their model answers back to Gemini for validation. Ask Gemini to:
-
-* Confirm the model answer covers required marks
-* Suggest minor clarifications to question wording to avoid ambiguity
-* Provide confidence score [0–1] for each Q/A pair
-
-**Gemini Prompt — Validation**
-
-```
-Given a list of selected top questions and their model answers, validate each:
-- Is the model answer sufficient to get full marks? (yes/no)
-- If not, add missing mark items to the mark_map.
-- If the question is ambiguous, rephrase to clarify.
-- Provide a confidence_score [0,1].
-Return JSON with fields: validated_question, validated_answer, updated_mark_map, confidence_score, notes.
-```
-
-**If any question has confidence_score < 0.5**, mark for human review (or optionally rerun enrichment).
-
-**Output:** `runs/<run-id>/responses_spqv1/<base>-spqv1-validated.json`
-
----
-
-### Step 9 — Render final human-readable outputs
+### Step 7 — Render final human-readable outputs
 
 Create:
 
