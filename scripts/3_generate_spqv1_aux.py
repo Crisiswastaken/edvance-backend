@@ -132,6 +132,12 @@ def generate_spqv1_aux(
             logging.error("Invalid AUX JSON: missing 'topics' field")
             return False
         
+        # Validate metrics in topics (overall_score is calculated later, not by Gemini)
+        for topic in aux_data.get('topics', []):
+            if 'metrics' not in topic:
+                logging.warning(f"Topic '{topic.get('title', 'Unknown')}' missing metrics field")
+                topic['metrics'] = {}
+        
         # Save JSON atomically
         save_json(output_path, aux_data)
         

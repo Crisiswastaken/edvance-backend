@@ -23,6 +23,9 @@ python scripts/run_pipeline.py --input document.pdf --mode bnv1
 
 # Generate QSV1 (Quick Summaries - keywords only)
 python scripts/run_pipeline.py --input document.pdf --mode qsv1
+
+# Generate SPQV1 (Exam Questions + Question Bank)
+python scripts/run_pipeline.py --input document.pdf --mode spqv1
 ```
 
 ### Common Options
@@ -33,9 +36,10 @@ python scripts/run_pipeline.py --input file.pdf --mode bnv1 --output-dir ./my_ru
 # Different chunk size
 python scripts/run_pipeline.py --input file.pdf --mode bnv1 --chunk-pages 15
 
-# Generate both BNV1 and QSV1
+# Generate multiple products (use same chunks)
 python scripts/run_pipeline.py --input file.pdf --mode bnv1
 python scripts/run_pipeline.py --input file.pdf --mode qsv1
+python scripts/run_pipeline.py --input file.pdf --mode spqv1
 
 # Verbose logging
 python scripts/run_pipeline.py --input file.pdf --mode bnv1 --verbose
@@ -55,14 +59,18 @@ Place your `.docx` or `.pdf` files anywhere, specify with `--input`
 ### Output
 ```
 runs/run_YYYYMMDD_HHMMSS/
-├── responses_bnv1/       # BNV1 chunk responses
-├── responses_qsv1/       # QSV1 chunk responses
-├── responses_spqv1/      # SPQV1 placeholder (future)
+├── responses_bnv1/          # BNV1 chunk responses
+├── responses_qsv1/          # QSV1 chunk responses
+├── responses_spqv1/         # SPQV1 AUX files + combined
 ├── output/
-│   ├── document-bnv1.md    # BNV1 Final markdown
-│   ├── document-bnv1.pdf   # BNV1 Final PDF
-│   ├── document-qsv1.md    # QSV1 Final markdown
-│   └── document-qsv1.pdf   # QSV1 Final PDF
+│   ├── document-bnv1.md       # BNV1 Final markdown
+│   ├── document-bnv1.pdf      # BNV1 Final PDF
+│   ├── document-qsv1.md       # QSV1 Final markdown
+│   ├── document-qsv1.pdf      # QSV1 Final PDF
+│   ├── document-spqv1.md      # SPQV1 Questions markdown
+│   ├── document-spqv1.pdf     # SPQV1 Questions PDF
+│   ├── document-spqv1-qb.md   # SPQV1 Question Bank markdown
+│   └── document-spqv1-qb.pdf  # SPQV1 Question Bank PDF
 └── logs/
     └── pipeline.log        # Execution log
 ```
@@ -126,8 +134,11 @@ pip install -r requirements.txt --force-reinstall
 1. **Input Preparation** - Copy/convert DOCX to PDF
 2. **Semantic Chunk Planning** - Analyze document structure for intelligent boundaries
 3. **Chunking** - Split PDF into concept-aware chunks (5-12 pages)
-4. **Generation** - Process each chunk with Gemini API (BNV1 or QSV1 mode)
-5. **Combination** - Merge responses with TOC
+4. **Generation** - Process each chunk with Gemini API
+   - BNV1: Detailed notes
+   - QSV1: Keyword summaries
+   - SPQV1: Answer unit extraction + question generation
+5. **Combination** - Merge responses with TOC (auto-generates QB for SPQV1)
 6. **PDF Generation** - Convert final markdown to PDF
 7. **Cleanup** - Remove intermediate files (on success)
 
@@ -137,8 +148,12 @@ pip install -r requirements.txt --force-reinstall
 - Chunks: `document-c1.pdf`, `document-c2.pdf`, ... (shared across modes)
 - BNV1 Responses: `document-r1.md`, `document-r2.md`, ... (in `responses_bnv1/`)
 - QSV1 Responses: `document-r1.md`, `document-r2.md`, ... (in `responses_qsv1/`)
+- SPQV1 AUX: `document-aux1.json`, `document-aux2.json`, ... (in `responses_spqv1/`)
+- SPQV1 Combined: `document-combined-aux.json` (in `responses_spqv1/`)
 - BNV1 Final: `document-bnv1.md`, `document-bnv1.pdf`
 - QSV1 Final: `document-qsv1.md`, `document-qsv1.pdf`
+- SPQV1 Questions: `document-spqv1.md`, `document-spqv1.pdf`
+- SPQV1 Question Bank: `document-spqv1-qb.md`, `document-spqv1-qb.pdf`
 
 ## Script Reference
 
@@ -154,6 +169,15 @@ python scripts/2_chunk_pdf.py --input file.pdf --output-dir ./chunks
 # Generate BNV1 or QSV1 chunk
 python scripts/3_summarize_chunk.py --input chunk.pdf --output bnv1.md --mode bnv1
 python scripts/3_summarize_chunk.py --input chunk.pdf --output qsv1.md --mode qsv1
+
+# Generate SPQV1 answer units
+python scripts/3_generate_spqv1_aux.py --input chunk.pdf --output aux.json
+
+# Generate SPQV1 questions from combined AUX
+python scripts/4_generate_spqv1_questions.py --responses-dir ./responses_spqv1 --output questions.md --base-name doc
+
+# Generate SPQV1 question bank
+python scripts/4.5_generate_spqv1_qb.py --input combined-aux.json --output qb.md --base-name doc
 
 # Combine markdown files
 python scripts/4_combine_md.py --input-dir ./responses --output combined.md --base-name doc

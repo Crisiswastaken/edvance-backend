@@ -558,15 +558,24 @@ class Pipeline:
             
             if api_key:
                 cmd_args.extend(['--api-key', api_key])
+            # Add --generate-qb flag if QB generation requested
+            if getattr(self.args, 'generate_qb', True):  # Default to True for SPQV1
+                cmd_args.append('--generate-qb')
             
             if not self._run_script('4_generate_spqv1_questions.py', cmd_args):
                 raise PipelineError("SPQV1 question generation failed")
             
             self.logger.info(f"SPQV1 questions markdown: {output_md}")
             
+            # Check if QB was generated
+            qb_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.md")
+            if os.path.exists(qb_md):
+                self.logger.info(f"SPQV1-QB question bank also generated: {qb_md}")
+            
             self._update_state('generate_spqv1_questions', 'SUCCESS',
                              mode='spqv1',
-                             output_file=output_md)
+                             output_file=output_md,
+                             qb_file=qb_md if os.path.exists(qb_md) else None)
             
             self.logger.log_step("Step 4: Generate SPQV1 Questions", "SUCCESS")
             return True
@@ -626,10 +635,25 @@ class Pipeline:
             
             self.logger.info(f"Final PDF created: {output_pdf}")
             
+            # Also convert QB markdown if it exists (SPQV1 mode)
+            qb_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.md")
+            qb_pdf = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.pdf")
+            
+            if self.mode == 'spqv1' and os.path.exists(qb_md):
+                self.logger.info("Converting SPQV1-QB markdown to PDF...")
+                if self._run_script('5_md_to_pdf.py', [
+                    '--input', qb_md,
+                    '--output', qb_pdf
+                ]):
+                    self.logger.info(f"SPQV1-QB PDF created: {qb_pdf}")
+                else:
+                    self.logger.warning("Failed to convert QB to PDF, but continuing")
+            
             state_key = f'convert_{self.mode}_to_pdf'
             self._update_state(state_key, 'SUCCESS',
                              mode=self.mode,
-                             output_file=output_pdf)
+                             output_file=output_pdf,
+                             qb_pdf=qb_pdf if os.path.exists(qb_pdf) else None)
             
             self.logger.log_step("Step 5: Convert to PDF", "SUCCESS")
             return True
@@ -766,6 +790,15 @@ class Pipeline:
                 self.logger.info(f"Output files in: {self.output_dir}")
                 self.logger.info(f"  - {self.base_name}{mode_suffix}.md")
                 self.logger.info(f"  - {self.base_name}{mode_suffix}.pdf")
+                
+                # Show QB files if SPQV1 mode
+                if self.mode == 'spqv1':
+                    qb_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.md")
+                    qb_pdf = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.pdf")
+                    if os.path.exists(qb_md):
+                        self.logger.info(f"  - {self.base_name}-spqv1-qb.md (Question Bank)")
+                    if os.path.exists(qb_pdf):
+                        self.logger.info(f"  - {self.base_name}-spqv1-qb.pdf (Question Bank)")
             else:
                 self.logger.error("PIPELINE FAILED")
                 self.logger.error(f"Check logs in: {self.logs_dir}")

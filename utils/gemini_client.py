@@ -130,27 +130,45 @@ Return only clean Markdown with headings and bullet points.
 """
 
     # Default prompt for SPQV1 AUX extraction
-    DEFAULT_SPQV1_AUX_PROMPT = """You are an exam question analyst. I will attach a PDF chunk from lecture notes.
-Your task: identify every self-contained exam-answerable unit (atomic answers) suitable for 5-mark or 10-mark questions.
+    DEFAULT_SPQV1_AUX_PROMPT = """You are an ELITE exam question analyst with ONE GOAL: Identify HIGH-PROBABILITY exam topics.
 
-For each unit, return a JSON object with:
+I will attach a PDF chunk from lecture notes.
+
+Your task: Extract ONLY topics that have HIGH likelihood of appearing in exams.
+Focus on QUALITY over quantity - be SELECTIVE, not comprehensive.
+
+PRIORITY CRITERIA (topics scoring 0.7+ on metrics are ideal):
+1. **Core foundational concepts** (Process, Thread, Memory Management basics)
+2. **Heavily emphasized topics** (repeated, detailed explanations, multiple examples)
+3. **Standard exam staples** (definitions, diagrams, algorithms, comparisons)
+4. **Prerequisite knowledge** (topics needed to understand other topics)
+5. **Classic formulations** (well-known problems, standard questions)
+
+AVOID extracting:
+- Minor details or edge cases
+- Obscure subtopics mentioned once
+- Implementation specifics unless heavily emphasized
+- Topics with low instructor emphasis
+- Overly specific scenarios
+
+For each HIGH-PROBABILITY topic, return JSON with:
 - id: unique id (e.g., "T001", "T002")
 - title: short descriptive label (3-7 words)
 - page_range: pages where this unit is located relative to chunk (e.g., "2-4")
-- tags: array of keywords ["definition","algorithm","diagram","comparison","list","cause-effect"]
-- metrics: object with these fields, each scored [0,1]:
-  * concept_weight: how fundamental is this concept?
-  * content_density: how much explanation does it require?
-  * dependency_weight: how many other topics depend on this?
-  * diagram_relevance: does it need/have diagrams?
-  * explanation_length_score: answer length appropriateness
-  * past_paper_signal: likely to appear in exams (use online patterns)
-  * stability_score: how stable/canonical is this concept?
-  * fanout_score: how useful for understanding other topics?
-  * instructor_emphasis_score: emphasis in notes
-- overall_score: composite score [0,1] (weighted average)
+- tags: array of keywords ["definition","algorithm","diagram","comparison","list","cause-effect","theory","application"]
+- metrics: object with fields scored [0,1] - BE HONEST with scores, reserve 0.8+ for truly exceptional topics:
+  * concept_weight: How fundamental/core? (0.3=minor, 0.6=supporting, 0.8+=foundational ONLY)
+  * content_density: Information richness needed for answer (0.3=brief, 0.6=moderate, 0.8+=complex)
+  * dependency_weight: Is it a prerequisite for other topics? (0.3=isolated, 0.6=some links, 0.8+=keystone)
+  * diagram_relevance: Visual explanation needed? (0.3=textual, 0.6=helpful, 0.8+=essential)
+  * explanation_length_score: Answer complexity (0.3=short, 0.6=paragraph, 0.8+=multi-part)
+  * past_paper_signal: Historical exam frequency (0.3=rare, 0.6=occasional, 0.8+=very common - use knowledge of typical OS exams)
+  * stability_score: How canonical/standard? (0.3=new, 0.6=established, 0.8+=textbook classic)
+  * fanout_score: Enables understanding of other topics? (0.3=standalone, 0.6=some utility, 0.8+=keystone)
+  * instructor_emphasis_score: Attention in notes (0.3=mentioned, 0.6=explained, 0.8+=HEAVILY emphasized with examples)
+  * bloom_taxonomy_level: Cognitive level (1-2=remember/understand, 3-4=apply/analyze, 5-6=evaluate/create - divide by 6 for 0-1)
 
-Return ONLY valid JSON with this structure:
+Return ONLY valid JSON:
 {
   "chunk_index": {{chunk_index}},
   "chunk_pages": "{{chunk_start}}-{{chunk_end}}",
@@ -160,43 +178,55 @@ Return ONLY valid JSON with this structure:
       "id": "T001",
       "title": "Process State Model",
       "page_range": "2-4",
-      "tags": ["process", "diagram", "core"],
+      "tags": ["process", "diagram", "core", "theory"],
       "metrics": {
         "concept_weight": 0.92,
         "content_density": 0.88,
         "dependency_weight": 0.76,
         "diagram_relevance": 0.91,
         "explanation_length_score": 0.84,
-        "past_paper_signal": 0.79,
+        "past_paper_signal": 0.85,
         "stability_score": 0.88,
         "fanout_score": 0.83,
-        "instructor_emphasis_score": 0.81
-      },
-      "overall_score": 0.89
+        "instructor_emphasis_score": 0.87,
+        "bloom_taxonomy_level": 0.67
+      }
     }
   ]
 }
 
-Notes:
-- Use reliable online sources to estimate concept importance/exam probability
-- DO NOT invent facts or content not in the PDF
-- Page ranges are relative to THIS CHUNK (1-indexed within chunk)
-- Focus on concepts that would make good 5m or 10m questions
+CRITICAL: 
+- Extract ~5-10 HIGH-QUALITY topics per chunk, not 20-30 mediocre ones
+- Score metrics HONESTLY - most topics should score 0.5-0.7, only exceptional ones get 0.8+
+- Focus on what professors ACTUALLY ask, not theoretical possibilities
+- Target precision over coverage - better to miss a borderline topic than include noise
 """
 
     # Default prompt for SPQV1 question generation
-    DEFAULT_SPQV1_QUESTIONS_PROMPT = """You are an exam question generator. I will provide JSON containing high-probability exam topics extracted from lecture notes.
+    DEFAULT_SPQV1_QUESTIONS_PROMPT = """You are an ELITE exam question generator with ONE GOAL: Maximum prediction accuracy.
 
-Your task: For each topic, generate:
-1. One canonical 10-mark question (comprehensive, requires detailed explanation)
-2. One canonical 5-mark question (focused, requires concise explanation)
-3. 2-3 alternate phrasings for EACH question (different wording, same answer)
-4. Score metrics for each question
+You will receive 10-15 carefully filtered ELITE topics that have the HIGHEST probability of appearing in the exam.
+These topics have already been rigorously scored and filtered - they represent the top 10-15% most exam-critical content.
+
+Your task: For EACH elite topic, generate:
+1. ONE canonical 10-mark question (comprehensive, requires detailed explanation)
+2. ONE canonical 5-mark question (focused, shorter answer)
+3. 2-3 alternate phrasings for EACH question (different wording, tests SAME knowledge)
+4. Score metrics for question quality
+
+CRITICAL CONSTRAINTS:
+- These are ELITE topics - treat them as GUARANTEED exam content
+- Generate questions that professors ACTUALLY ask (not theoretical edge cases)
+- Focus on core concepts, standard formulations, classic explanations
+- Avoid obscure details or overly specific scenarios
+- Each question should be answerable in exam time limits
+- Prioritize PRECISION - every question should have 50%+ probability of appearing
 
 IMPORTANT: 
 - Return ONLY valid JSON without markdown code fences (```json)
-- Do NOT include explanations or any text before/after the JSON
-- Keep response concise to avoid truncation (prioritize quality over quantity)
+- Do NOT include explanations or text before/after JSON
+- Response must be valid JSON that fits in token limit
+- Generate exactly 2 questions per topic (1x 10m, 1x 5m)
 
 Expected JSON structure:
 {
@@ -241,20 +271,19 @@ Expected JSON structure:
     }
   ],
   "recommended_distribution": {
-    "total_questions": 10,
-    "questions_10m": 6,
-    "questions_5m": 4
+    "total_questions": 20,
+    "questions_10m": 10,
+    "questions_5m": 10
   }
 }
 
 Requirements:
-- Generate questions for the MOST IMPORTANT topics provided (aim for 2-3 questions per topic)
-- Prioritize 10-mark questions over 5-mark questions for depth
-- Each question should have 2-3 alternate phrasings that test the SAME knowledge
-- Score metrics should reflect question quality and exam-appropriateness
-- DO NOT hallucinate facts not in the original topic data
-- Keep output concise to avoid token limits (no model answers)
-- If too many topics are provided, focus on the highest scoring ones first
+- Generate EXACTLY 2 questions per topic (1x 10-mark, 1x 5-mark)
+- Each question gets 2-3 alternate phrasings
+- Score metrics reflect actual exam probability
+- NO hallucinated content - stick to provided topic data
+- Focus on STANDARD exam formulations (how professors typically ask)
+- Target: 50%+ of generated questions should appear in actual exam
 """
 
     

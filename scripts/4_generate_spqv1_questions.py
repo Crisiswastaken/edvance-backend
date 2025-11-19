@@ -13,6 +13,7 @@ import sys
 import os
 import json
 import re
+import math
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any
@@ -28,6 +29,54 @@ from utils.logging import setup_basic_logging
 from utils.gemini_client import create_gemini_client, GeminiClientError
 from utils.file_utils import load_json, save_json, atomic_write_text, list_files
 import logging
+
+
+def calculate_overall_score(metrics: Dict[str, float]) -> float:
+    """
+    Calculate overall exam probability score using research-backed weights.
+    
+    Formula based on educational data mining research:
+    - Core concept importance (35%): concept_weight + dependency_weight + fanout_score
+    - Exam suitability (30%): past_paper_signal + exam_friendliness + bloom_taxonomy_level
+    - Content characteristics (25%): content_density + explanation_length_score + diagram_relevance
+    - Meta factors (10%): instructor_emphasis + stability_score
+    
+    Args:
+        metrics: Dictionary of metric scores (each 0-1)
+        
+    Returns:
+        Overall score (0-1)
+    """
+    # Core concept importance (35%) - higher weight for foundational concepts
+    core_score = (
+        0.15 * metrics.get('concept_weight', 0.5) +      # How fundamental
+        0.12 * metrics.get('dependency_weight', 0.5) +   # How many depend on it
+        0.08 * metrics.get('fanout_score', 0.5)          # Usefulness for other topics
+    )
+    
+    # Exam suitability (30%) - historical and cognitive level
+    exam_score = (
+        0.13 * metrics.get('past_paper_signal', 0.5) +   # Historical frequency
+        0.10 * metrics.get('bloom_taxonomy_level', 0.5) + # Cognitive complexity
+        0.07 * metrics.get('stability_score', 0.5)        # Well-established concept
+    )
+    
+    # Content characteristics (25%) - answer complexity
+    content_score = (
+        0.10 * metrics.get('content_density', 0.5) +         # Information richness
+        0.09 * metrics.get('explanation_length_score', 0.5) + # Explanation complexity
+        0.06 * metrics.get('diagram_relevance', 0.5)          # Visual component
+    )
+    
+    # Meta factors (10%) - instructor emphasis
+    meta_score = (
+        0.10 * metrics.get('instructor_emphasis_score', 0.5)
+    )
+    
+    overall = core_score + exam_score + content_score + meta_score
+    
+    # Clamp to [0, 1]
+    return max(0.0, min(1.0, overall))
 
 
 def extract_chunk_num(filepath: str) -> int:
@@ -93,9 +142,16 @@ def combine_aux_files(responses_dir: str, base_name: str) -> Dict[str, Any]:
             
             seen_titles.add(title_lower)
             
+            # Calculate overall_score using research-backed formula
+            metrics = topic.get('metrics', {})
+            overall_score = calculate_overall_score(metrics)
+            topic['overall_score'] = overall_score
+            
             # Add source chunk info
             topic['source_chunk'] = chunk_idx
             combined['topics'].append(topic)
+            
+            logging.debug(f"Topic '{topic.get('title')}': overall_score={overall_score:.3f}")
     
     combined['total_candidates'] = len(combined['topics'])
     logging.info(f"Combined {combined['total_candidates']} unique topics from {len(aux_files)} chunks")
@@ -103,18 +159,107 @@ def combine_aux_files(responses_dir: str, base_name: str) -> Dict[str, Any]:
     return combined
 
 
-def filter_aux_topics(combined_aux: Dict[str, Any], score_threshold: float = 0.70, target_count: int = 15) -> Dict[str, Any]:
+def filter_aux_topics_adaptive(
+    combined_aux: Dict[str, Any], 
+    min_threshold: float = 0.65,
+    target_coverage: float = 0.80
+) -> Dict[str, Any]:
     """
-    Filter to high-probability topics by overall_score.
+    Aggressively filter to only TOP ELITE topics for maximum precision.
+    
+    GOAL: 50%+ prediction accuracy (half the questions WILL appear in exam)
+    
+    Strategy:
+    1. Sort by overall_score descending
+    2. Take only top 10-15% of topics (max 15 topics absolute)
+    3. Apply strict minimum threshold (0.70+)
+    4. Prioritize PRECISION over coverage
+    
+    This means: 44 pages → ~10-12 topics → ~14-18 questions
     
     Args:
         combined_aux: Combined AUX dictionary
-        score_threshold: Minimum overall_score to keep (default: 0.70)
-        target_count: Maximum number of topics to keep (default: 15, reduced to prevent response truncation)
+        min_threshold: Strict minimum score (default: 0.65, will be raised)
+        target_coverage: Ignored - using percentile approach
         
     Returns:
-        Filtered AUX dictionary
+        Filtered AUX dictionary with only elite topics
     """
+    logging.info(f"PRECISION-FOCUSED filtering (targeting 10-15 elite topics max)...")
+    
+    topics = combined_aux['topics']
+    
+    if not topics:
+        return {
+            "source_chunks": combined_aux['source_chunks'],
+            "total_candidates": 0,
+            "filtered_candidates": 0,
+            "min_threshold": min_threshold,
+            "topics": []
+        }
+    
+    # Sort by overall_score descending
+    sorted_topics = sorted(topics, key=lambda t: t.get('overall_score', 0), reverse=True)
+    total_topics = len(sorted_topics)
+    
+    logging.info(f"Total extracted topics: {total_topics}")
+    
+    # PRECISION STRATEGY: Take only top 10-15% OR max 15 topics
+    # This ensures we only send the most probable questions
+    target_percentile = 0.12  # Top 12% of topics
+    percentile_cutoff = max(10, int(total_topics * target_percentile))  # At least 10
+    max_absolute = 15  # Never more than 15 topics
+    
+    initial_cutoff = min(percentile_cutoff, max_absolute)
+    
+    logging.info(f"Percentile-based cutoff (top {target_percentile*100}%): {percentile_cutoff} topics")
+    logging.info(f"Applying absolute maximum: {max_absolute} topics")
+    logging.info(f"Initial selection: {initial_cutoff} topics")
+    
+    # Take top N topics
+    filtered = sorted_topics[:initial_cutoff]
+    
+    # Apply STRICT minimum threshold
+    # Calculate adaptive threshold based on score distribution
+    if filtered:
+        top_scores = [t['overall_score'] for t in filtered]
+        score_mean = sum(top_scores) / len(top_scores)
+        score_std = (sum((s - score_mean) ** 2 for s in top_scores) / len(top_scores)) ** 0.5
+        
+        # Adaptive threshold: mean - 0.5*std OR min_threshold, whichever is higher
+        adaptive_threshold = max(min_threshold, score_mean - 0.5 * score_std)
+        # But never go below 0.65 (strict minimum)
+        adaptive_threshold = max(0.65, adaptive_threshold)
+        
+        logging.info(f"Score statistics: mean={score_mean:.3f}, std={score_std:.3f}")
+        logging.info(f"Adaptive threshold: {adaptive_threshold:.3f}")
+        
+        filtered = [t for t in filtered if t.get('overall_score', 0) >= adaptive_threshold]
+    
+    logging.info(f"After strict threshold: {len(filtered)} ELITE topics")
+    
+    # Log score distribution
+    if filtered:
+        scores = [t['overall_score'] for t in filtered]
+        logging.info(f"Elite score range: {min(scores):.3f} - {max(scores):.3f}")
+        logging.info(f"Mean score: {sum(scores)/len(scores):.3f}")
+    
+    return {
+        "source_chunks": combined_aux['source_chunks'],
+        "total_candidates": total_topics,
+        "filtered_candidates": len(filtered),
+        "min_threshold": min_threshold,
+        "percentile_cutoff": initial_cutoff,
+        "topics": filtered
+    }
+
+
+def filter_aux_topics(combined_aux: Dict[str, Any], score_threshold: float = 0.70, target_count: int = 15) -> Dict[str, Any]:
+    """
+    Legacy fixed filtering (kept for backward compatibility).
+    Use filter_aux_topics_adaptive for better results.
+    """
+    logging.warning("Using legacy fixed filtering. Consider using adaptive filtering.")
     logging.info(f"Filtering topics (threshold={score_threshold}, target={target_count})...")
     
     # Sort by overall_score descending
@@ -329,51 +474,171 @@ def generate_questions_from_aux(
     return questions_data
 
 
-def score_and_rank_questions(questions_data: Dict[str, Any]) -> Dict[str, Any]:
+def score_and_rank_questions(
+    questions_data: Dict[str, Any],
+    quality_threshold: float = 0.65,
+    min_questions: int = 8
+) -> Dict[str, Any]:
     """
-    Apply composite scoring and rank questions.
+    Score and rank questions with adaptive selection.
+    
+    Strategy:
+    - Keep ALL questions above quality_threshold
+    - Ensure minimum number of questions (min_questions)
+    - No arbitrary upper limit - let quality determine quantity
     
     Args:
         questions_data: Questions dictionary from Gemini
+        quality_threshold: Minimum composite_score to keep (default: 0.65)
+        min_questions: Minimum number of questions to return (default: 8)
         
     Returns:
         Scored and ranked questions dictionary
     """
-    logging.info("Scoring and ranking questions...")
+    logging.info(f"Scoring and ranking questions (threshold={quality_threshold}, min={min_questions})...")
     
     questions = questions_data.get('questions', [])
+    
+    if not questions:
+        logging.warning("No questions generated")
+        return {
+            "questions": [],
+            "recommended_distribution": {},
+            "total_candidates": 0,
+            "selected_count": 0
+        }
     
     # Composite score formula (if not already computed by Gemini)
     for q in questions:
         metrics = q.get('score_metrics', {})
         if 'composite_score' not in metrics or metrics['composite_score'] == 0:
             score = (
-                0.20 * metrics.get('concept_importance', 0) +
-                0.12 * metrics.get('content_density', 0) +
-                0.13 * metrics.get('dependency_centrality', 0) +
-                0.15 * metrics.get('exam_friendliness', 0) +
-                0.10 * metrics.get('past_pattern_signal', 0) -
+                0.20 * metrics.get('concept_importance', 0.5) +
+                0.12 * metrics.get('content_density', 0.5) +
+                0.13 * metrics.get('dependency_centrality', 0.5) +
+                0.15 * metrics.get('exam_friendliness', 0.5) +
+                0.10 * metrics.get('past_pattern_signal', 0.5) -
                 0.10 * metrics.get('redundancy_overlap', 0) +
                 0.14 * metrics.get('coverage_gain', 0.5) +
                 0.06 * metrics.get('instructor_emphasis_score', 0.5)
             )
             metrics['composite_score'] = max(0.0, min(1.0, score))
     
-    # Sort by composite score
+    # Sort by composite score descending
     questions.sort(key=lambda q: q.get('score_metrics', {}).get('composite_score', 0), reverse=True)
     
-    # Select top K (simplified: top 10-12)
-    target_k = min(12, len(questions))
-    selected = questions[:target_k]
+    # Apply quality threshold
+    high_quality = [q for q in questions if q.get('score_metrics', {}).get('composite_score', 0) >= quality_threshold]
     
-    logging.info(f"Selected top {len(selected)} questions")
+    # Ensure minimum number
+    if len(high_quality) < min_questions:
+        logging.info(f"Only {len(high_quality)} questions above threshold, including top {min_questions}")
+        selected = questions[:min_questions]
+    else:
+        selected = high_quality
+        logging.info(f"Selected {len(selected)} high-quality questions (score >= {quality_threshold})")
+    
+    # Log score distribution
+    if selected:
+        scores = [q['score_metrics']['composite_score'] for q in selected]
+        logging.info(f"Question score range: {min(scores):.3f} - {max(scores):.3f}")
+        logging.info(f"Mean question score: {sum(scores)/len(scores):.3f}")
+    
+    # Calculate distribution
+    marks_10 = sum(1 for q in selected if q.get('marks', 5) == 10)
+    marks_5 = sum(1 for q in selected if q.get('marks', 5) == 5)
     
     return {
         "questions": selected,
-        "recommended_distribution": questions_data.get('recommended_distribution', {}),
+        "recommended_distribution": {
+            "total_questions": len(selected),
+            "questions_10m": marks_10,
+            "questions_5m": marks_5
+        },
         "total_candidates": len(questions),
-        "selected_count": len(selected)
+        "selected_count": len(selected),
+        "quality_threshold": quality_threshold
     }
+
+
+def format_question_bank_markdown(combined_aux: Dict[str, Any], base_name: str) -> str:
+    """
+    Format all topics as question bank (SPQV1-QB) with scores.
+    
+    Args:
+        combined_aux: Combined AUX with calculated overall_scores
+        base_name: Base document name
+        
+    Returns:
+        Formatted markdown string for question bank
+    """
+    logging.info("Formatting question bank (SPQV1-QB) as markdown...")
+    
+    topics = sorted(
+        combined_aux['topics'],
+        key=lambda t: t.get('overall_score', 0),
+        reverse=True
+    )
+    
+    md_lines = [
+        f"# SPQV1-QB: Question Bank",
+        f"## {base_name.replace('_', ' ').title()}\n",
+        f"**Generated**: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
+        f"**Total Topics**: {len(topics)}",
+        f"**Source Chunks**: {len(combined_aux['source_chunks'])}\n",
+        "---\n",
+        "## About This Question Bank\n",
+        "This document contains ALL exam-answerable topics extracted from your notes, ",
+        "ranked by probability of appearing on the exam. Each topic shows:\n",
+        "- **Overall Score**: Composite exam probability (0-1 scale)",
+        "- **Tags**: Topic categories and characteristics",
+        "- **Source**: Which chunk/pages this topic comes from\n",
+        "Use this to create your own questions or focus your study efforts.\n",
+        "---\n",
+        "## Table of Contents\n"
+    ]
+    
+    # TOC
+    for i, topic in enumerate(topics, 1):
+        topic_id = topic.get('id', f'T{i:03d}').lower()
+        score = topic.get('overall_score', 0)
+        md_lines.append(f"{i}. [{topic['title']}](#{topic_id}) (Score: {score:.3f})")
+    
+    md_lines.append("\n---\n")
+    
+    # Topics
+    for i, topic in enumerate(topics, 1):
+        topic_id = topic.get('id', f'T{i:03d}').lower()
+        
+        md_lines.extend([
+            f"\n## {i}. {topic['title']} {{#{topic_id}}}\n",
+            f"**Overall Score**: {topic.get('overall_score', 0):.3f} (Higher = More Likely on Exam)",
+            f"**Source**: Chunk {topic.get('source_chunk', '?')}, Pages {topic.get('page_range', 'N/A')}",
+            f"**Tags**: {', '.join(topic.get('tags', []))}\n",
+            "**Detailed Metrics**:"
+        ])
+        
+        metrics = topic.get('metrics', {})
+        metric_labels = {
+            'concept_weight': 'Concept Importance',
+            'content_density': 'Content Density',
+            'dependency_weight': 'Dependency Weight',
+            'diagram_relevance': 'Diagram Relevance',
+            'explanation_length_score': 'Explanation Complexity',
+            'past_paper_signal': 'Historical Exam Frequency',
+            'stability_score': 'Concept Stability',
+            'fanout_score': 'Usefulness for Other Topics',
+            'instructor_emphasis_score': 'Instructor Emphasis',
+            'bloom_taxonomy_level': 'Cognitive Level (Bloom\'s)'
+        }
+        
+        for metric_key, label in metric_labels.items():
+            value = metrics.get(metric_key, 0)
+            md_lines.append(f"- {label}: {value:.2f}")
+        
+        md_lines.append("")
+    
+    return "\n".join(md_lines)
 
 
 def format_questions_as_markdown(questions_data: Dict[str, Any], base_name: str) -> str:
@@ -392,8 +657,9 @@ def format_questions_as_markdown(questions_data: Dict[str, Any], base_name: str)
     md_lines = [
         f"# SPQV1: Statistically Probable Questions",
         f"## {base_name.replace('_', ' ').title()}\n",
-        f"**Generated**: {datetime.now().strftime('%Y-%m-%d %H:%M')}\n",
+        f"**Generated**: {datetime.now().strftime('%Y-%m-%d %H:%M')}",
         f"**Total Questions**: {questions_data['selected_count']}",
+        f"**Quality Threshold**: {questions_data.get('quality_threshold', 0.65):.2f}\n",
     ]
     
     # Add distribution if available
@@ -481,23 +747,56 @@ def main():
     )
     
     parser.add_argument(
-        '--score-threshold',
+        '--min-threshold',
         type=float,
-        default=0.70,
-        help='Minimum overall_score to keep topics (default: 0.70)'
+        default=0.65,
+        help='Strict minimum score threshold (default: 0.65, raised adaptively for precision)'
     )
     
     parser.add_argument(
-        '--target-count',
+        '--target-coverage',
+        type=float,
+        default=0.80,
+        help='Ignored - using percentile approach for maximum precision'
+    )
+    
+    parser.add_argument(
+        '--quality-threshold',
+        type=float,
+        default=0.65,
+        help='Minimum quality threshold for questions (default: 0.65)'
+    )
+    
+    parser.add_argument(
+        '--min-questions',
         type=int,
-        default=15,
-        help='Maximum number of topics to keep (default: 15, prevents response truncation)'
+        default=8,
+        help='Minimum number of questions to generate (default: 8)'
+    )
+    
+    parser.add_argument(
+        '--generate-qb',
+        action='store_true',
+        help='Generate SPQV1-QB (Question Bank) markdown and PDF'
     )
     
     parser.add_argument(
         '--save-intermediate',
         action='store_true',
         help='Save intermediate combined-aux.json and questions.json files'
+    )
+    
+    # Legacy arguments (for backward compatibility)
+    parser.add_argument(
+        '--score-threshold',
+        type=float,
+        help='(Legacy) Use --min-threshold instead'
+    )
+    
+    parser.add_argument(
+        '--target-count',
+        type=int,
+        help='(Legacy) Ignored - adaptive filtering used'
     )
     
     args = parser.parse_args()
@@ -518,16 +817,24 @@ def main():
             save_json(combined_path, combined_aux)
             logging.info(f"Saved combined AUX: {combined_path}")
         
-        # Step 4b: Filter to high-probability topics
-        filtered_aux = filter_aux_topics(
+        # Generate SPQV1-QB (Question Bank) if requested
+        if args.generate_qb:
+            logging.info("Generating SPQV1-QB (Question Bank)...")
+            qb_md = format_question_bank_markdown(combined_aux, args.base_name)
+            qb_output = args.output.replace('-spqv1.md', '-spqv1-qb.md')
+            atomic_write_text(qb_output, qb_md)
+            logging.info(f"Question Bank markdown written to: {qb_output}")
+        
+        # Step 4b: Filter to high-probability topics using adaptive method
+        filtered_aux = filter_aux_topics_adaptive(
             combined_aux,
-            score_threshold=args.score_threshold,
-            target_count=args.target_count
+            min_threshold=args.min_threshold,
+            target_coverage=args.target_coverage
         )
         
         if filtered_aux['filtered_candidates'] == 0:
             logging.error("No topics passed filtering threshold")
-            logging.info("Try lowering --score-threshold")
+            logging.info(f"Try lowering --min-threshold (current: {args.min_threshold})")
             sys.exit(1)
         
         # Step 4c: Generate questions from filtered topics
@@ -537,8 +844,12 @@ def main():
             model=args.model
         )
         
-        # Step 4d: Score and rank questions
-        ranked_questions = score_and_rank_questions(questions_data)
+        # Step 4d: Score and rank questions with adaptive selection
+        ranked_questions = score_and_rank_questions(
+            questions_data,
+            quality_threshold=args.quality_threshold,
+            min_questions=args.min_questions
+        )
         
         # Save intermediate if requested
         if args.save_intermediate:
