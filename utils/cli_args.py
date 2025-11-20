@@ -95,9 +95,9 @@ Examples:
     parser.add_argument(
         '--mode',
         type=str,
-        choices=['bnv1', 'qsv1'],
+        choices=['bnv1', 'qsv1', 'spqv1'],
         default='bnv1',
-        help='Generation mode: bnv1 (Better Notes) or qsv1 (Quick Summaries) (default: bnv1)'
+        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), or spqv1 (Statistically Probable Questions) (default: bnv1)'
     )
     
     # Behavior flags
@@ -230,9 +230,9 @@ def parse_generate_args():
     parser.add_argument(
         '--mode',
         type=str,
-        choices=['bnv1', 'qsv1'],
+        choices=['bnv1', 'qsv1', 'spqv1'],
         default='bnv1',
-        help='Generation mode: bnv1 (Better Notes) or qsv1 (Quick Summaries) (default: bnv1)'
+        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), or spqv1 (Statistically Probable Questions) (default: bnv1)'
     )
     
     return parser.parse_args()

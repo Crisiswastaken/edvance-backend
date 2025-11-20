@@ -8,17 +8,20 @@ The system offers three output modes from a single source document:
 
 - **BNV1 (Better Notes Version 1)**: Detailed, improved academic notes with full explanations, examples, and code snippets
 - **QSV1 (Quick Summaries Version 1)**: Ultra-compressed keyword summaries for last-minute exam revision
-- **SPQV1 (Statistically Probable Questions Version 1)**: *(Coming soon)* AI-predicted exam questions
+- **SPQV1 (Statistically Probable Questions Version 1)**: AI-predicted exam questions with research-backed scoring and question bank generation
 
 **Architecture**: `Base PDF → Semantic Chunking → (BNV1 OR QSV1 OR SPQV1)`
 
 All products share a unified semantic chunking foundation, ensuring concept-aware boundaries and consistency.
 
+**NEW**: SPQV1 generates both filtered exam questions AND a comprehensive question bank (SPQV1-QB) for reference.
+
 ## ✨ Latest Improvements (Nov 2025)
 
 🎯 **Smart Chunking**: Documents are now chunked at natural concept boundaries (not mid-topic)  
 🧹 **Clean Output**: Removed all Gemini artifacts (chunk markers, anchors, wrapper fences)  
-📄 **Professional PDFs**: High-quality formatting with Pandoc + XeLaTeX (proper line wrapping, fonts, spacing)
+📄 **Professional PDFs**: High-quality formatting with Pandoc + XeLaTeX (proper line wrapping, fonts, spacing)  
+🎓 **SPQV1 Released**: Research-backed exam question prediction with adaptive filtering and question bank generation
 
 [See detailed improvements →](IMPLEMENTATION_SUMMARY.md) | [Before/After comparison →](BEFORE_AFTER.md)
 
@@ -83,6 +86,12 @@ Generate QSV1 (Quick Summaries - keywords only):
 python scripts/run_pipeline.py --input path/to/document.pdf --mode qsv1
 ```
 
+Generate SPQV1 (Exam Questions + Question Bank):
+
+```bash
+python scripts/run_pipeline.py --input path/to/document.pdf --mode spqv1
+```
+
 Or with a DOCX file:
 
 ```bash
@@ -119,6 +128,13 @@ python scripts/run_pipeline.py --input path/to/document.docx --mode bnv1
 - No explanations, examples, or code
 - Designed for rapid exam-day review
 
+**SPQV1 (Exam Questions)** includes:
+- **Filtered Questions**: 15-25 high-probability exam questions with solutions
+- **Question Bank (SPQV1-QB)**: All extracted topics (30-50) ranked by prediction score
+- Research-backed scoring using 10 metrics (concept importance, exam patterns, Bloom's taxonomy)
+- Adaptive filtering based on document content density
+- Each question includes detailed solution with step-by-step explanation
+
 ## 📖 Detailed Usage
 
 ### Command-Line Options
@@ -132,7 +148,7 @@ python scripts/run_pipeline.py [OPTIONS]
 - `--resume RUN_ID` - Resume a previous run
 
 #### Optional:
-- `--mode MODE` - Generation mode: `bnv1` (Better Notes) or `qsv1` (Quick Summaries) (default: `bnv1`)
+- `--mode MODE` - Generation mode: `bnv1` (Better Notes), `qsv1` (Quick Summaries), or `spqv1` (Exam Questions) (default: `bnv1`)
 - `--output-dir DIR` - Base directory for outputs (default: `./runs`)
 - `--chunk-pages N` - Pages per chunk (default: 10)
 - `--model MODEL` - Gemini model (default: `gemini-2.0-flash-001`)
@@ -167,13 +183,15 @@ python scripts/run_pipeline.py --resume run_20251029_143022
 python scripts/run_pipeline.py --input notes.docx --mode bnv1 --keep-intermediate --verbose
 ```
 
-#### Generate both BNV1 and QSV1
+#### Generate multiple products
 
 ```bash
-# First generate BNV1
+# Generate BNV1 (detailed notes)
 python scripts/run_pipeline.py --input textbook.pdf --mode bnv1
-# Then generate QSV1 (uses same chunks)
+# Generate QSV1 (keyword summary, uses same chunks)
 python scripts/run_pipeline.py --input textbook.pdf --mode qsv1
+# Generate SPQV1 (exam questions, uses same chunks)
+python scripts/run_pipeline.py --input textbook.pdf --mode spqv1
 ```
 
 ## 📁 Project Structure
@@ -182,13 +200,16 @@ python scripts/run_pipeline.py --input textbook.pdf --mode qsv1
 summarizer/
 ├── scripts/                      # Pipeline scripts
 │   ├── run_pipeline.py          # Main orchestrator
-│   ├── 1_convert_docx_to_pdf.py # DOCX → PDF conversion
-│   ├── 1.5_plan_chunks.py       # Semantic chunk planning
-│   ├── 2_chunk_pdf.py           # PDF chunking
-│   ├── 3_summarize_chunk.py     # BNV1/QSV1 generation
-│   ├── 4_combine_md.py          # Markdown combining
-│   ├── 5_md_to_pdf.py           # Markdown → PDF conversion
-│   └── 6_cleanup.py             # Intermediate file cleanup
+│   ├── 1_convert_docx_to_pdf.py      # DOCX → PDF conversion
+│   ├── 1.5_plan_chunks.py            # Semantic chunk planning
+│   ├── 2_chunk_pdf.py                # PDF chunking
+│   ├── 3_summarize_chunk.py          # BNV1/QSV1 generation
+│   ├── 3_generate_spqv1_aux.py       # SPQV1 answer unit extraction
+│   ├── 4_combine_md.py               # Markdown combining
+│   ├── 4_generate_spqv1_questions.py # SPQV1 question generation
+│   ├── 4.5_generate_spqv1_qb.py      # SPQV1 question bank generation
+│   ├── 5_md_to_pdf.py                # Markdown → PDF conversion
+│   └── 6_cleanup.py                  # Intermediate file cleanup
 ├── utils/                        # Utility modules
 │   ├── file_utils.py            # File operations
 │   ├── gemini_client.py         # Gemini API wrapper (BNV1/QSV1 prompts)
@@ -200,12 +221,16 @@ summarizer/
 │       ├── chunks/              # PDF chunks (deleted after success)
 │       ├── responses_bnv1/      # BNV1 chunk responses
 │       ├── responses_qsv1/      # QSV1 chunk responses
-│       ├── responses_spqv1/     # SPQV1 placeholder (future)
+│       ├── responses_spqv1/     # SPQV1 AUX files + combined
 │       ├── output/              # Final outputs (preserved)
-│       │   ├── document-bnv1.md   # BNV1 Markdown
-│       │   ├── document-bnv1.pdf  # BNV1 PDF
-│       │   ├── document-qsv1.md   # QSV1 Markdown
-│       │   └── document-qsv1.pdf  # QSV1 PDF
+│       │   ├── document-bnv1.md       # BNV1 Markdown
+│       │   ├── document-bnv1.pdf      # BNV1 PDF
+│       │   ├── document-qsv1.md       # QSV1 Markdown
+│       │   ├── document-qsv1.pdf      # QSV1 PDF
+│       │   ├── document-spqv1.md      # SPQV1 Questions Markdown
+│       │   ├── document-spqv1.pdf     # SPQV1 Questions PDF
+│       │   ├── document-spqv1-qb.md   # SPQV1 Question Bank Markdown
+│       │   └── document-spqv1-qb.pdf  # SPQV1 Question Bank PDF
 │       └── logs/                # Run logs
 │           └── pipeline.log
 ├── .env                          # API keys (not committed)
@@ -456,7 +481,7 @@ For issues:
 Product line enhancements:
 - [x] **BNV1** - Better Notes (detailed academic notes)
 - [x] **QSV1** - Quick Summaries (keyword-only exam revision)
-- [ ] **SPQV1** - Statistically Probable Questions (AI-predicted exam questions)
+- [x] **SPQV1** - Statistically Probable Questions (AI-predicted exam questions with question bank)
 - [ ] **FCV1** - Flashcards generation
 - [ ] **MCQV1** - Multiple choice questions
 

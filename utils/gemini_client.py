@@ -129,6 +129,162 @@ Do NOT hallucinate detailed explanations or incorrect information.
 Return only clean Markdown with headings and bullet points.
 """
 
+    # Default prompt for SPQV1 AUX extraction
+    DEFAULT_SPQV1_AUX_PROMPT = """You are an ELITE exam question analyst with ONE GOAL: Identify HIGH-PROBABILITY exam topics.
+
+I will attach a PDF chunk from lecture notes.
+
+Your task: Extract ONLY topics that have HIGH likelihood of appearing in exams.
+Focus on QUALITY over quantity - be SELECTIVE, not comprehensive.
+
+PRIORITY CRITERIA (topics scoring 0.7+ on metrics are ideal):
+1. **Core foundational concepts** (Process, Thread, Memory Management basics)
+2. **Heavily emphasized topics** (repeated, detailed explanations, multiple examples)
+3. **Standard exam staples** (definitions, diagrams, algorithms, comparisons)
+4. **Prerequisite knowledge** (topics needed to understand other topics)
+5. **Classic formulations** (well-known problems, standard questions)
+
+AVOID extracting:
+- Minor details or edge cases
+- Obscure subtopics mentioned once
+- Implementation specifics unless heavily emphasized
+- Topics with low instructor emphasis
+- Overly specific scenarios
+
+For each HIGH-PROBABILITY topic, return JSON with:
+- id: unique id (e.g., "T001", "T002")
+- title: short descriptive label (3-7 words)
+- page_range: pages where this unit is located relative to chunk (e.g., "2-4")
+- tags: array of keywords ["definition","algorithm","diagram","comparison","list","cause-effect","theory","application"]
+- metrics: object with fields scored [0,1] - BE HONEST with scores, reserve 0.8+ for truly exceptional topics:
+  * concept_weight: How fundamental/core? (0.3=minor, 0.6=supporting, 0.8+=foundational ONLY)
+  * content_density: Information richness needed for answer (0.3=brief, 0.6=moderate, 0.8+=complex)
+  * dependency_weight: Is it a prerequisite for other topics? (0.3=isolated, 0.6=some links, 0.8+=keystone)
+  * diagram_relevance: Visual explanation needed? (0.3=textual, 0.6=helpful, 0.8+=essential)
+  * explanation_length_score: Answer complexity (0.3=short, 0.6=paragraph, 0.8+=multi-part)
+  * past_paper_signal: Historical exam frequency (0.3=rare, 0.6=occasional, 0.8+=very common - use knowledge of typical OS exams)
+  * stability_score: How canonical/standard? (0.3=new, 0.6=established, 0.8+=textbook classic)
+  * fanout_score: Enables understanding of other topics? (0.3=standalone, 0.6=some utility, 0.8+=keystone)
+  * instructor_emphasis_score: Attention in notes (0.3=mentioned, 0.6=explained, 0.8+=HEAVILY emphasized with examples)
+  * bloom_taxonomy_level: Cognitive level (1-2=remember/understand, 3-4=apply/analyze, 5-6=evaluate/create - divide by 6 for 0-1)
+
+Return ONLY valid JSON:
+{
+  "chunk_index": {{chunk_index}},
+  "chunk_pages": "{{chunk_start}}-{{chunk_end}}",
+  "chunk_topic": "{{chunk_topic}}",
+  "topics": [
+    {
+      "id": "T001",
+      "title": "Process State Model",
+      "page_range": "2-4",
+      "tags": ["process", "diagram", "core", "theory"],
+      "metrics": {
+        "concept_weight": 0.92,
+        "content_density": 0.88,
+        "dependency_weight": 0.76,
+        "diagram_relevance": 0.91,
+        "explanation_length_score": 0.84,
+        "past_paper_signal": 0.85,
+        "stability_score": 0.88,
+        "fanout_score": 0.83,
+        "instructor_emphasis_score": 0.87,
+        "bloom_taxonomy_level": 0.67
+      }
+    }
+  ]
+}
+
+CRITICAL: 
+- Extract ~5-10 HIGH-QUALITY topics per chunk, not 20-30 mediocre ones
+- Score metrics HONESTLY - most topics should score 0.5-0.7, only exceptional ones get 0.8+
+- Focus on what professors ACTUALLY ask, not theoretical possibilities
+- Target precision over coverage - better to miss a borderline topic than include noise
+"""
+
+    # Default prompt for SPQV1 question generation
+    DEFAULT_SPQV1_QUESTIONS_PROMPT = """You are an ELITE exam question generator with ONE GOAL: Maximum prediction accuracy.
+
+You will receive 10-15 carefully filtered ELITE topics that have the HIGHEST probability of appearing in the exam.
+These topics have already been rigorously scored and filtered - they represent the top 10-15% most exam-critical content.
+
+Your task: For EACH elite topic, generate:
+1. ONE canonical 10-mark question (comprehensive, requires detailed explanation)
+2. ONE canonical 5-mark question (focused, shorter answer)
+3. 2-3 alternate phrasings for EACH question (different wording, tests SAME knowledge)
+4. Score metrics for question quality
+
+CRITICAL CONSTRAINTS:
+- These are ELITE topics - treat them as GUARANTEED exam content
+- Generate questions that professors ACTUALLY ask (not theoretical edge cases)
+- Focus on core concepts, standard formulations, classic explanations
+- Avoid obscure details or overly specific scenarios
+- Each question should be answerable in exam time limits
+- Prioritize PRECISION - every question should have 50%+ probability of appearing
+
+IMPORTANT: 
+- Return ONLY valid JSON without markdown code fences (```json)
+- Do NOT include explanations or text before/after JSON
+- Response must be valid JSON that fits in token limit
+- Generate exactly 2 questions per topic (1x 10m, 1x 5m)
+
+Expected JSON structure:
+{
+  "questions": [
+    {
+      "question_id": "Q001",
+      "topic_id": "T001",
+      "marks": 10,
+      "canonical_question": "Explain the Process State Model with a labeled diagram.",
+      "alternate_phrasings": [
+        "Describe the different states of a process and transitions between them.",
+        "Explain how processes move between states in an operating system."
+      ],
+      "score_metrics": {
+        "concept_importance": 0.92,
+        "content_density": 0.88,
+        "dependency_centrality": 0.76,
+        "exam_friendliness": 0.86,
+        "past_pattern_signal": 0.78,
+        "redundancy_overlap": 0.12,
+        "composite_score": 0.87
+      }
+    },
+    {
+      "question_id": "Q002",
+      "topic_id": "T001",
+      "marks": 5,
+      "canonical_question": "List and briefly describe the five process states.",
+      "alternate_phrasings": [
+        "Name the states a process can be in.",
+        "What are the different process states?"
+      ],
+      "score_metrics": {
+        "concept_importance": 0.92,
+        "content_density": 0.88,
+        "dependency_centrality": 0.76,
+        "exam_friendliness": 0.90,
+        "past_pattern_signal": 0.85,
+        "redundancy_overlap": 0.15,
+        "composite_score": 0.85
+      }
+    }
+  ],
+  "recommended_distribution": {
+    "total_questions": 20,
+    "questions_10m": 10,
+    "questions_5m": 10
+  }
+}
+
+Requirements:
+- Generate EXACTLY 2 questions per topic (1x 10-mark, 1x 5-mark)
+- Each question gets 2-3 alternate phrasings
+- Score metrics reflect actual exam probability
+- NO hallucinated content - stick to provided topic data
+- Focus on STANDARD exam formulations (how professors typically ask)
+- Target: 50%+ of generated questions should appear in actual exam
+"""
 
     
     def __init__(
@@ -492,6 +648,148 @@ Return only clean Markdown with headings and bullet points.
                 self._log_debug(f"Deleted uploaded file: {uploaded_file.name}")
         except Exception as e:
             self._log_warning(f"Failed to delete uploaded file: {e}")
+        
+        return content
+    
+    def generate_spqv1_aux(
+        self,
+        pdf_path: str,
+        chunk_index: int,
+        chunk_info: Dict[str, Any],
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Generate SPQV1 AUX (Answer Units) from PDF chunk using Gemini API.
+        
+        Args:
+            pdf_path: Path to PDF chunk file
+            chunk_index: Index of this chunk (1-based)
+            chunk_info: Dictionary with chunk metadata (start_page, end_page, topic)
+            prompt: Custom prompt (if None, uses default SPQV1 AUX prompt)
+            
+        Returns:
+            JSON string containing answer unit candidates
+            
+        Raises:
+            GeminiClientError: If generation fails
+        """
+        prompt = prompt or self.DEFAULT_SPQV1_AUX_PROMPT
+        
+        # Fill in template variables
+        prompt = prompt.replace('{{chunk_index}}', str(chunk_index))
+        prompt = prompt.replace('{{chunk_start}}', str(chunk_info.get('start_page', '')))
+        prompt = prompt.replace('{{chunk_end}}', str(chunk_info.get('end_page', '')))
+        prompt = prompt.replace('{{chunk_topic}}', chunk_info.get('topic', 'Unknown'))
+        
+        # Upload PDF
+        uploaded_file = self.upload_file(pdf_path)
+        
+        # Generate content
+        self._log_info(f"Generating SPQV1 AUX for chunk {chunk_index}: {pdf_path}")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                # Placeholder for development
+                self._log_warning("Running in placeholder mode - returning mock AUX JSON")
+                import json
+                return type('Response', (), {
+                    'text': json.dumps({
+                        "chunk_index": chunk_index,
+                        "chunk_pages": f"{chunk_info.get('start_page', 1)}-{chunk_info.get('end_page', 10)}",
+                        "chunk_topic": chunk_info.get('topic', 'Unknown'),
+                        "topics": []
+                    })
+                })()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt, uploaded_file]
+            )
+        
+        response = self._retry_with_backoff(
+            _generate,
+            f"Generate SPQV1 AUX chunk {chunk_index}"
+        )
+        
+        # Extract text
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        self._log_info(f"SPQV1 AUX generated for chunk {chunk_index} ({len(content)} chars)")
+        
+        # Add delay after successful API call
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
+        
+        # Clean up uploaded file
+        try:
+            if GEMINI_AVAILABLE and hasattr(uploaded_file, 'name'):
+                self.client.files.delete(name=uploaded_file.name)
+                self._log_debug(f"Deleted uploaded file: {uploaded_file.name}")
+        except Exception as e:
+            self._log_warning(f"Failed to delete uploaded file: {e}")
+        
+        return content
+    
+    def generate_spqv1_questions(
+        self,
+        filtered_aux: Dict[str, Any],
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Generate exam questions from filtered AUX topics using Gemini API.
+        
+        Args:
+            filtered_aux: Dictionary containing filtered answer unit topics
+            prompt: Custom prompt (if None, uses default SPQV1 questions prompt)
+            
+        Returns:
+            JSON string containing generated questions
+            
+        Raises:
+            GeminiClientError: If generation fails
+        """
+        prompt = prompt or self.DEFAULT_SPQV1_QUESTIONS_PROMPT
+        
+        # Convert filtered AUX to formatted text for Gemini
+        import json
+        aux_text = json.dumps(filtered_aux, indent=2)
+        full_prompt = f"{prompt}\n\nFiltered Topics JSON:\n{aux_text}"
+        
+        self._log_info("Generating SPQV1 questions from filtered AUX")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                # Placeholder for development
+                self._log_warning("Running in placeholder mode - returning mock questions JSON")
+                return type('Response', (), {
+                    'text': json.dumps({
+                        "questions": [],
+                        "recommended_distribution": {
+                            "total_questions": 0,
+                            "questions_10m": 0,
+                            "questions_5m": 0
+                        }
+                    })
+                })()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[full_prompt]
+            )
+        
+        response = self._retry_with_backoff(
+            _generate,
+            "Generate SPQV1 questions"
+        )
+        
+        # Extract text
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        self._log_info(f"SPQV1 questions generated ({len(content)} chars)")
+        
+        # Add delay after successful API call
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
         
         return content
     
