@@ -71,20 +71,24 @@ class Pipeline:
         self.mode = args.mode
         self.responses_bnv1_dir = os.path.join(self.run_dir, 'responses_bnv1')
         self.responses_qsv1_dir = os.path.join(self.run_dir, 'responses_qsv1')
-        self.responses_spqv1_dir = os.path.join(self.run_dir, 'responses_spqv1')  # Placeholder
+        self.responses_spqv1_dir = os.path.join(self.run_dir, 'responses_spqv1')
+        self.responses_idv2_dir = os.path.join(self.run_dir, 'responses_idv2')
         
         # Set active responses directory based on mode
         if self.mode == 'qsv1':
             self.responses_dir = self.responses_qsv1_dir
         elif self.mode == 'spqv1':
             self.responses_dir = self.responses_spqv1_dir
+        elif self.mode == 'idv2':
+            self.responses_dir = self.responses_idv2_dir
         else:
             self.responses_dir = self.responses_bnv1_dir
         
         # Ensure directories exist
         for directory in [self.input_dir, self.chunks_dir, 
                          self.responses_bnv1_dir, self.responses_qsv1_dir,
-                         self.responses_spqv1_dir, self.output_dir, self.logs_dir]:
+                         self.responses_spqv1_dir, self.responses_idv2_dir,
+                         self.output_dir, self.logs_dir]:
             ensure_directory(directory)
         
         # Initialize logger
@@ -226,6 +230,13 @@ class Pipeline:
         """Step 1.5: Plan intelligent semantic chunk boundaries."""
         self.logger.log_step("Step 1.5: Plan Semantic Chunks", "START")
         
+        # Skip for IDV2 mode (processes full PDF without chunking)
+        if self.mode == 'idv2':
+            self.logger.info("Skipping chunk planning for IDV2 mode")
+            self._update_state('plan_chunks', 'SKIPPED', reason='IDV2 processes full PDF without chunking')
+            self.logger.log_step("Step 1.5: Plan Semantic Chunks", "SKIPPED")
+            return True
+        
         try:
             # Output chunk plan file
             self.chunk_plan_file = os.path.join(
@@ -274,6 +285,13 @@ class Pipeline:
         """Step 2: Chunk PDF into smaller files using semantic boundaries."""
         self.logger.log_step("Step 2: Chunk PDF", "START")
         
+        # Skip for IDV2 mode (processes full PDF without chunking)
+        if self.mode == 'idv2':
+            self.logger.info("Skipping PDF chunking for IDV2 mode")
+            self._update_state('chunk_pdf', 'SKIPPED', reason='IDV2 processes full PDF without chunking')
+            self.logger.log_step("Step 2: Chunk PDF", "SKIPPED")
+            return True
+        
         try:
             cmd_args = [
                 '--input', self.input_file,
@@ -308,6 +326,61 @@ class Pipeline:
         except Exception as e:
             self._update_state('chunk_pdf', 'FAILED', error=str(e))
             self.logger.log_step("Step 2: Chunk PDF", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_3_extract_idv2_diagrams(self) -> bool:
+        """Step 3 (IDV2): Extract and rank diagrams from full PDF."""
+        self.logger.log_step("Step 3: Extract IDV2 Diagrams", "START")
+        
+        try:
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            if not api_key:
+                self.logger.warning(
+                    f"API key not found in environment variable: {api_key_env}"
+                )
+                self.logger.warning("Running in placeholder mode")
+            
+            # Build command args
+            cmd_args = [
+                '--input', self.input_file,
+                '--output-dir', self.responses_dir,
+                '--base-name', self.base_name,
+                '--min-importance', str(self.args.min_importance),
+                '--max-diagrams', str(self.args.max_diagrams),
+                '--model', self.args.model
+            ]
+            
+            if api_key:
+                cmd_args.extend(['--api-key', api_key])
+            
+            if not self._run_script('3_extract_idv2_diagrams.py', cmd_args):
+                raise PipelineError("IDV2 diagram extraction failed")
+            
+            # Load diagrams to get info
+            diagrams_path = os.path.join(self.responses_dir, f"{self.base_name}-idv2-diagrams.json")
+            diagrams_data = load_json(diagrams_path)
+            
+            total_diagrams = diagrams_data.get('total_diagrams', 0)
+            filtered_diagrams = diagrams_data.get('filtered_diagrams', 0)
+            
+            self.logger.info(f"Extracted {filtered_diagrams} diagrams (from {total_diagrams} total)")
+            
+            self._update_state('extract_idv2_diagrams', 'SUCCESS',
+                             mode='idv2',
+                             total_diagrams=total_diagrams,
+                             filtered_diagrams=filtered_diagrams,
+                             output_file=diagrams_path)
+            
+            self.logger.log_step("Step 3: Extract IDV2 Diagrams", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('extract_idv2_diagrams', 'FAILED', error=str(e))
+            self.logger.log_step("Step 3: Extract IDV2 Diagrams", "FAILED")
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
@@ -537,6 +610,53 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def step_4_generate_idv2_explanations(self) -> bool:
+        """Step 4 (IDV2): Generate QSV1-style explanations and format markdown."""
+        self.logger.log_step("Step 4: Generate IDV2 Explanations", "START")
+        
+        try:
+            output_md = os.path.join(self.output_dir, f"{self.base_name}-idv2.md")
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            # Rate limiting delay
+            api_delay = getattr(self.args, 'api_delay', 2.0)
+            
+            cmd_args = [
+                '--responses-dir', self.responses_dir,
+                '--output-dir', self.output_dir,
+                '--base-name', self.base_name,
+                '--model', self.args.model,
+                '--api-delay', str(api_delay)
+            ]
+            
+            if api_key:
+                cmd_args.extend(['--api-key', api_key])
+            
+            # Save intermediate files if requested
+            if self.args.keep_intermediate:
+                cmd_args.append('--save-intermediate')
+            
+            if not self._run_script('4_generate_idv2_explanations.py', cmd_args):
+                raise PipelineError("IDV2 explanation generation failed")
+            
+            self.logger.info(f"IDV2 markdown: {output_md}")
+            
+            self._update_state('generate_idv2_explanations', 'SUCCESS',
+                             mode='idv2',
+                             output_file=output_md)
+            
+            self.logger.log_step("Step 4: Generate IDV2 Explanations", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('generate_idv2_explanations', 'FAILED', error=str(e))
+            self.logger.log_step("Step 4: Generate IDV2 Explanations", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
     def step_4_generate_spqv1_questions(self) -> bool:
         """Step 4 (SPQV1): Combine AUX, filter, generate questions, and format markdown."""
         self.logger.log_step("Step 4: Generate SPQV1 Questions", "START")
@@ -752,6 +872,13 @@ class Pipeline:
                     return False
                 
                 if not self.step_4_generate_spqv1_questions():
+                    return False
+            elif self.mode == 'idv2':
+                # IDV2 mode: Extract diagrams then generate explanations
+                if not self.step_3_extract_idv2_diagrams():
+                    return False
+                
+                if not self.step_4_generate_idv2_explanations():
                     return False
             else:
                 # BNV1/QSV1 mode: Generate notes then combine

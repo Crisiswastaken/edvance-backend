@@ -286,6 +286,95 @@ Requirements:
 - Target: 50%+ of generated questions should appear in actual exam
 """
 
+    # Default prompt for IDV2 diagram extraction
+    DEFAULT_IDV2_EXTRACT_PROMPT = """You are a visual content analyst for academic materials. I will attach a PDF containing lecture notes.
+
+Your task: Extract ALL meaningful diagrams, flowcharts, state machines, architecture diagrams, data structures, algorithm visualizations, and conceptual illustrations.
+
+For EACH diagram found, analyze and return:
+- diagram_id: unique sequential ID (D001, D002, etc.)
+- page_number: page location in PDF
+- diagram_type: category [flowchart, state-machine, architecture, data-structure, algorithm, concept-map, graph, table, chart, other]
+- title: short descriptive title (3-7 words)
+- description: one-sentence explanation of what concept this illustrates
+- importance_score: composite score [0,1] based on:
+  * visual_complexity: how detailed/structured is it?
+  * conceptual_density: how much information does it convey?
+  * explanatory_value: how well does it clarify a concept?
+  * exam_relevance: likely to appear in exams/tests?
+  * uniqueness: is it repeated elsewhere?
+- metrics: object with individual scores for each dimension above
+- extracted_image_base64: PNG-encoded image of the diagram (base64)
+- source_context: surrounding section/chapter title or text
+
+EXCLUDE:
+- Decorative images
+- Logos and branding
+- Low-information tables (simple lists)
+- Repeated diagrams (keep only first occurrence)
+- Screenshots of code (unless they show algorithm flow)
+
+Return ONLY valid JSON with this structure:
+{
+  "total_diagrams": 45,
+  "filtered_diagrams": 12,
+  "diagrams": [
+    {
+      "diagram_id": "D001",
+      "page_number": 12,
+      "diagram_type": "flowchart",
+      "title": "Process State Transitions",
+      "description": "Shows how processes move between new, ready, running, blocked, and terminated states",
+      "importance_score": 0.92,
+      "metrics": {
+        "visual_complexity": 0.88,
+        "conceptual_density": 0.91,
+        "explanatory_value": 0.89,
+        "exam_relevance": 0.87,
+        "uniqueness": 0.94
+      },
+      "extracted_image_base64": "iVBORw0KGgoAAAANSUhEUgAA...",
+      "source_context": "Section 3.2: Process Management"
+    }
+  ]
+}
+
+Requirements:
+- Scan ENTIRE PDF comprehensively
+- Calculate importance_score as weighted average: (0.20*visual_complexity + 0.25*conceptual_density + 0.25*explanatory_value + 0.20*exam_relevance + 0.10*uniqueness)
+- Filter to include only diagrams with importance_score >= {{min_importance}}
+- Limit to top {{max_diagrams}} by importance_score
+- Extract clean, high-resolution images
+- DO NOT invent diagrams not present in PDF
+- DO NOT include text-only pages
+"""
+
+    # Default prompt for IDV2 explanation generation
+    DEFAULT_IDV2_EXPLAIN_PROMPT = """You are an educational content generator. I will provide a diagram extracted from academic lecture notes.
+
+Your task: Generate an ultra-short QSV1-style explanation that describes ONLY what is visible in the diagram.
+
+Rules:
+- Use bullet points ONLY
+- Each bullet: 1-7 words maximum
+- NO examples, NO elaboration, NO context beyond what's shown
+- Focus on: labels, arrows, relationships, flow, components
+- Preserve technical terminology from diagram
+- NO invented information
+
+Diagram Context:
+- Title: {{title}}
+- Type: {{diagram_type}}
+- Source: {{source_context}}
+
+Return explanation as plain text with bullets, like:
+
+- New → Ready → Running
+- Running → Blocked (I/O wait)
+- Blocked → Ready (I/O complete)  
+- Running → Terminated (exit)
+"""
+
     
     def __init__(
         self,
@@ -792,6 +881,134 @@ Requirements:
             time.sleep(self.request_delay)
         
         return content
+    
+    def extract_idv2_diagrams(
+        self,
+        pdf_path: str,
+        min_importance: float = 0.70,
+        max_diagrams: int = 15,
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Extract diagrams from full PDF for IDV2 mode.
+        
+        Args:
+            pdf_path: Path to full PDF file
+            min_importance: Minimum importance score for inclusion (0-1)
+            max_diagrams: Maximum number of diagrams to include
+            prompt: Custom prompt (if None, uses default IDV2 extract prompt)
+            
+        Returns:
+            JSON string containing extracted diagrams with metadata
+            
+        Raises:
+            GeminiClientError: If extraction fails
+        """
+        prompt = prompt or self.DEFAULT_IDV2_EXTRACT_PROMPT
+        
+        # Fill in template variables
+        prompt = prompt.replace('{{min_importance}}', str(min_importance))
+        prompt = prompt.replace('{{max_diagrams}}', str(max_diagrams))
+        
+        # Upload PDF
+        uploaded_file = self.upload_file(pdf_path)
+        
+        self._log_info(f"Extracting IDV2 diagrams from full PDF: {pdf_path}")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                # Placeholder for development
+                import json
+                self._log_warning("Running in placeholder mode - returning empty diagrams JSON")
+                return type('Response', (), {
+                    'text': json.dumps({
+                        "total_diagrams": 0,
+                        "filtered_diagrams": 0,
+                        "diagrams": []
+                    })
+                })()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt, uploaded_file]
+            )
+        
+        response = self._retry_with_backoff(_generate, "Extract IDV2 diagrams")
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        self._log_info(f"IDV2 diagrams extracted ({len(content)} chars)")
+        
+        # Cleanup
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
+        
+        try:
+            if GEMINI_AVAILABLE and hasattr(uploaded_file, 'name'):
+                self.delete_file(uploaded_file.name)
+        except Exception as e:
+            self._log_warning(f"Failed to delete uploaded file: {e}")
+        
+        return content
+    
+    def generate_idv2_explanation(
+        self,
+        diagram_image_path: str,
+        diagram_metadata: Dict[str, Any],
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Generate QSV1-style explanation for a single diagram.
+        
+        Args:
+            diagram_image_path: Path to diagram image file (PNG)
+            diagram_metadata: Dictionary with diagram metadata (title, diagram_type, source_context)
+            prompt: Custom prompt (if None, uses default IDV2 explain prompt)
+            
+        Returns:
+            Markdown text with bullet-point explanation
+            
+        Raises:
+            GeminiClientError: If generation fails
+        """
+        prompt = prompt or self.DEFAULT_IDV2_EXPLAIN_PROMPT
+        
+        # Fill in template variables
+        prompt = prompt.replace('{{title}}', diagram_metadata.get('title', 'Unknown'))
+        prompt = prompt.replace('{{diagram_type}}', diagram_metadata.get('diagram_type', 'diagram'))
+        prompt = prompt.replace('{{source_context}}', diagram_metadata.get('source_context', 'N/A'))
+        
+        # Upload diagram image
+        uploaded_image = self.upload_file(diagram_image_path)
+        
+        self._log_info(f"Generating IDV2 explanation for: {diagram_metadata.get('title', 'Unknown')}")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                self._log_warning("Running in placeholder mode - returning placeholder explanation")
+                return type('Response', (), {'text': '- Placeholder explanation\n- For development'})()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt, uploaded_image]
+            )
+        
+        response = self._retry_with_backoff(
+            _generate, 
+            f"Generate IDV2 explanation: {diagram_metadata.get('diagram_id', 'unknown')}"
+        )
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        # Cleanup
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
+        
+        try:
+            if GEMINI_AVAILABLE and hasattr(uploaded_image, 'name'):
+                self.delete_file(uploaded_image.name)
+        except Exception as e:
+            self._log_warning(f"Failed to delete uploaded image: {e}")
+        
+        return content.strip()
     
     def delete_file(self, file_name: str) -> None:
         """

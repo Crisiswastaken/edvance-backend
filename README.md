@@ -4,15 +4,18 @@ Automated Python CLI pipeline that converts DOCX/PDF documents into multiple AI-
 
 ## 📦 Product Line
 
-The system offers three output modes from a single source document:
+The system offers four output modes from a single source document:
 
 - **BNV1 (Better Notes Version 1)**: Detailed, improved academic notes with full explanations, examples, and code snippets
 - **QSV1 (Quick Summaries Version 1)**: Ultra-compressed keyword summaries for last-minute exam revision
 - **SPQV1 (Statistically Probable Questions Version 1)**: AI-predicted exam questions with research-backed scoring and question bank generation
+- **IDV2 (Important Diagrams Version 2)**: Extracted diagrams with ultra-short QSV1-style explanations for visual learning
 
-**Architecture**: `Base PDF → Semantic Chunking → (BNV1 OR QSV1 OR SPQV1)`
+**Architecture**: 
+- `Base PDF → Semantic Chunking → (BNV1 OR QSV1 OR SPQV1)`
+- `Base PDF → Direct Processing → IDV2` (no chunking required)
 
-All products share a unified semantic chunking foundation, ensuring concept-aware boundaries and consistency.
+BNV1/QSV1/SPQV1 share a unified semantic chunking foundation. IDV2 processes the entire PDF directly to extract and analyze diagrams.
 
 **NEW**: SPQV1 generates both filtered exam questions AND a comprehensive question bank (SPQV1-QB) for reference.
 
@@ -90,6 +93,12 @@ Generate SPQV1 (Exam Questions + Question Bank):
 
 ```bash
 python scripts/run_pipeline.py --input path/to/document.pdf --mode spqv1
+```
+
+Generate IDV2 (Important Diagrams with explanations):
+
+```bash
+python scripts/run_pipeline.py --input path/to/document.pdf --mode idv2 --min-importance 0.70 --max-diagrams 15
 ```
 
 Or with a DOCX file:
@@ -192,6 +201,8 @@ python scripts/run_pipeline.py --input textbook.pdf --mode bnv1
 python scripts/run_pipeline.py --input textbook.pdf --mode qsv1
 # Generate SPQV1 (exam questions, uses same chunks)
 python scripts/run_pipeline.py --input textbook.pdf --mode spqv1
+# Generate IDV2 (important diagrams, processes full PDF directly)
+python scripts/run_pipeline.py --input textbook.pdf --mode idv2
 ```
 
 ## 📁 Project Structure
@@ -205,14 +216,16 @@ summarizer/
 │   ├── 2_chunk_pdf.py                # PDF chunking
 │   ├── 3_summarize_chunk.py          # BNV1/QSV1 generation
 │   ├── 3_generate_spqv1_aux.py       # SPQV1 answer unit extraction
+│   ├── 3_extract_idv2_diagrams.py    # IDV2 diagram extraction
 │   ├── 4_combine_md.py               # Markdown combining
 │   ├── 4_generate_spqv1_questions.py # SPQV1 question generation
+│   ├── 4_generate_idv2_explanations.py # IDV2 explanation generation
 │   ├── 4.5_generate_spqv1_qb.py      # SPQV1 question bank generation
 │   ├── 5_md_to_pdf.py                # Markdown → PDF conversion
 │   └── 6_cleanup.py                  # Intermediate file cleanup
 ├── utils/                        # Utility modules
 │   ├── file_utils.py            # File operations
-│   ├── gemini_client.py         # Gemini API wrapper (BNV1/QSV1 prompts)
+│   ├── gemini_client.py         # Gemini API wrapper (all mode prompts)
 │   ├── logging.py               # Logging utilities
 │   └── cli_args.py              # Argument parsing
 ├── runs/                         # Run outputs (created automatically)
@@ -222,6 +235,9 @@ summarizer/
 │       ├── responses_bnv1/      # BNV1 chunk responses
 │       ├── responses_qsv1/      # QSV1 chunk responses
 │       ├── responses_spqv1/     # SPQV1 AUX files + combined
+│       ├── responses_idv2/      # IDV2 diagrams + metadata
+│       │   ├── diagrams/        # Extracted diagram images (preserved)
+│       │   └── document-idv2-diagrams.json  # Diagram metadata
 │       ├── output/              # Final outputs (preserved)
 │       │   ├── document-bnv1.md       # BNV1 Markdown
 │       │   ├── document-bnv1.pdf      # BNV1 PDF
@@ -230,7 +246,9 @@ summarizer/
 │       │   ├── document-spqv1.md      # SPQV1 Questions Markdown
 │       │   ├── document-spqv1.pdf     # SPQV1 Questions PDF
 │       │   ├── document-spqv1-qb.md   # SPQV1 Question Bank Markdown
-│       │   └── document-spqv1-qb.pdf  # SPQV1 Question Bank PDF
+│       │   ├── document-spqv1-qb.pdf  # SPQV1 Question Bank PDF
+│       │   ├── document-idv2.md       # IDV2 Diagrams Markdown
+│       │   └── document-idv2.pdf      # IDV2 Diagrams PDF
 │       └── logs/                # Run logs
 │           └── pipeline.log
 ├── .env                          # API keys (not committed)

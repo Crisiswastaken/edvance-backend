@@ -95,9 +95,26 @@ Examples:
     parser.add_argument(
         '--mode',
         type=str,
-        choices=['bnv1', 'qsv1', 'spqv1'],
+        choices=['bnv1', 'qsv1', 'spqv1', 'idv2'],
         default='bnv1',
-        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), or spqv1 (Statistically Probable Questions) (default: bnv1)'
+        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), spqv1 (Statistically Probable Questions), or idv2 (Important Diagrams) (default: bnv1)'
+    )
+    
+    # IDV2-specific options
+    parser.add_argument(
+        '--min-importance',
+        type=float,
+        default=0.70,
+        help='Minimum importance score for diagram inclusion in IDV2 mode (0-1, default: 0.70)',
+        metavar='SCORE'
+    )
+    
+    parser.add_argument(
+        '--max-diagrams',
+        type=int,
+        default=15,
+        help='Maximum number of diagrams to include in IDV2 mode (default: 15)',
+        metavar='N'
     )
     
     # Behavior flags

@@ -86,7 +86,8 @@ def cleanup_intermediate_files(
             'responses',  # Legacy directory
             'responses_bnv1',
             'responses_qsv1',
-            'responses_spqv1'
+            'responses_spqv1',
+            'responses_idv2'
         ]
         
         for dir_name in response_dirs:
@@ -94,6 +95,27 @@ def cleanup_intermediate_files(
             if not os.path.exists(responses_dir):
                 continue
             
+            # Special handling for IDV2 mode
+            if dir_name == 'responses_idv2':
+                # List files before removal
+                response_json_files = list_files(responses_dir, '*.json')
+                
+                if response_json_files:
+                    logging.info(f"Removing {len(response_json_files)} intermediate JSON files from {dir_name}/...")
+                    for filepath in response_json_files:
+                        basename = os.path.basename(filepath)
+                        # Remove intermediate explanations JSON, keep diagrams metadata
+                        if 'explanations' in basename:
+                            if safe_remove(filepath):
+                                removed_count += 1
+                                logging.debug(f"Removed: {basename}")
+                
+                # Keep diagram images and diagrams metadata JSON
+                # (diagrams/ subdirectory and *-idv2-diagrams.json are preserved)
+                logging.info(f"Keeping diagram images and metadata in {dir_name}/")
+                continue
+            
+            # Standard cleanup for other modes
             # List files before removal
             response_md_files = list_files(responses_dir, '*.md')
             response_json_files = list_files(responses_dir, '*.json')
