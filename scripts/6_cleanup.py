@@ -86,7 +86,8 @@ def cleanup_intermediate_files(
             'responses',  # Legacy directory
             'responses_bnv1',
             'responses_qsv1',
-            'responses_spqv1'
+            'responses_spqv1',
+            'responses_idv1'
         ]
         
         for dir_name in response_dirs:
@@ -97,6 +98,7 @@ def cleanup_intermediate_files(
             # List files before removal
             response_md_files = list_files(responses_dir, '*.md')
             response_json_files = list_files(responses_dir, '*.json')
+            response_png_files = list_files(responses_dir, '*.png')
             
             # Remove markdown response files
             if response_md_files:
@@ -106,18 +108,29 @@ def cleanup_intermediate_files(
                         removed_count += 1
                         logging.debug(f"Removed: {os.path.basename(filepath)}")
             
-            # Remove JSON response files (SPQV1 intermediate files)
+            # Remove JSON response files (SPQV1 intermediate files + IDV1 manifests)
             if response_json_files:
                 logging.info(f"Removing {len(response_json_files)} response JSON files from {dir_name}/...")
                 for filepath in response_json_files:
                     # Keep final output files, only remove intermediate files
                     basename = os.path.basename(filepath)
                     # Remove chunk responses (e.g., doc-r1.json, doc-r2.json)
-                    # and intermediate files (doc-combined-aux.json, doc-questions.json)
-                    if '-r' in basename or 'combined-aux' in basename or 'questions.json' in basename:
+                    # intermediate files (doc-combined-aux.json, doc-questions.json)
+                    # and IDV1 manifests (doc-diagram-manifest.json)
+                    if '-r' in basename or 'combined-aux' in basename or 'questions.json' in basename or 'diagram-manifest' in basename:
                         if safe_remove(filepath):
                             removed_count += 1
                             logging.debug(f"Removed: {basename}")
+            
+            # Remove PNG files (IDV1 diagram images)
+            # Note: Keeping diagram images is optional - they may be useful for students
+            # Uncomment the following block if you want to delete diagram images on cleanup:
+            # if response_png_files and dir_name == 'responses_idv1':
+            #     logging.info(f"Removing {len(response_png_files)} diagram images from {dir_name}/...")
+            #     for filepath in response_png_files:
+            #         if safe_remove(filepath):
+            #             removed_count += 1
+            #             logging.debug(f"Removed: {os.path.basename(filepath)}")
             
             # Remove empty directory
             if not list_files(responses_dir, '*'):

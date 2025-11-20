@@ -95,9 +95,30 @@ Examples:
     parser.add_argument(
         '--mode',
         type=str,
-        choices=['bnv1', 'qsv1', 'spqv1'],
+        choices=['bnv1', 'qsv1', 'spqv1', 'idv1'],
         default='bnv1',
-        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), or spqv1 (Statistically Probable Questions) (default: bnv1)'
+        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), spqv1 (Statistically Probable Questions), or idv1 (Illustration Delineation) (default: bnv1)'
+    )
+    
+    # IDV1-specific arguments
+    parser.add_argument(
+        '--diagram-pages',
+        type=str,
+        help='Manual page specification for diagrams (e.g., "5,12,18-20"). Used only in IDV1 mode for manual diagram detection instead of Gemini vision API.'
+    )
+    
+    parser.add_argument(
+        '--min-diagram-confidence',
+        type=float,
+        default=0.70,
+        help='Minimum confidence score for automatic diagram detection in IDV1 mode (default: 0.70). Only diagrams with confidence >= this threshold are included.'
+    )
+    
+    parser.add_argument(
+        '--image-dpi',
+        type=int,
+        default=300,
+        help='DPI for diagram image extraction in IDV1 mode (default: 300). Higher DPI produces better quality but larger files.'
     )
     
     # Behavior flags

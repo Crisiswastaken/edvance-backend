@@ -286,6 +286,133 @@ Requirements:
 - Target: 50%+ of generated questions should appear in actual exam
 """
 
+    # Default prompt for IDV1 diagram detection
+    DEFAULT_IDV1_DETECTION_PROMPT = """You are an ULTRA-STRICT diagram detection specialist. Your goal: MINIMIZE false positives.
+
+**CRITICAL RULE**: Only identify diagrams that professors would DIRECTLY ask students to "draw and explain" in an exam.
+
+**ACCEPT ONLY** (These types get 0.85+ confidence):
+1. ✅ **State/Process diagrams** with labeled states and transitions (e.g., process lifecycle, thread states)
+2. ✅ **System architecture diagrams** showing layers/components with clear interactions
+3. ✅ **Flowcharts** for algorithms or decision processes (NOT trivial 2-3 box flows)
+4. ✅ **Memory/Storage hierarchy** diagrams (cache levels, virtual memory, paging)
+5. ✅ **Data structure visualizations** (trees, graphs, tables with meaningful relationships)
+6. ✅ **Network/Communication diagrams** (protocols, layered architectures, message flows)
+
+**REJECT IMMEDIATELY** (Do NOT include these):
+1. ❌ Text-heavy slides with bullets and minimal graphics
+2. ❌ Simple tables (unless comparing 4+ concepts with clear visual structure)
+3. ❌ Screenshots of code/terminal output
+4. ❌ Decorative images, logos, title slides, page numbers
+5. ❌ Single-concept boxes ("CPU", "RAM") without relationships
+6. ❌ Linear sequences (A→B→C) with fewer than 4 steps
+7. ❌ Duplicate diagrams (if you see similar content twice, pick ONLY the most detailed version)
+8. ❌ Page headers/footers/navigation elements
+
+**CONFIDENCE CALIBRATION** (Be BRUTALLY honest):
+- **0.90-1.0**: GUARANTEED "draw and explain" exam question (textbook-standard diagram)
+- **0.85-0.89**: HIGHLY LIKELY to appear in exam (professors always test these)
+- **0.80-0.84**: PROBABLE exam content (useful but not certain)
+- **< 0.80**: TOO RISKY — will be filtered out
+
+**TARGET**: Extract 5-10 ELITE diagrams per 50-page PDF. Better to miss borderline cases than include noise.
+
+---
+
+**OUTPUT FORMAT** (MUST be valid JSON, NO markdown code fences, NO explanatory text):
+
+{
+  "source_pdf": "{{pdf_filename}}",
+  "total_pages": {{total_pages}},
+  "total_diagrams": 0,
+  "detection_method": "gemini-vision",
+  "diagrams": [
+    {
+      "diagram_id": "D001",
+      "page_number": 5,
+      "page_range": "5-5",
+      "title": "Process State Model",
+      "diagram_type": "state-diagram",
+      "confidence": 0.95,
+      "bounding_box": null,
+      "context": {
+        "preceding_heading": "2.3 Process Management",
+        "surrounding_text": "A process transitions between five states..."
+      }
+    }
+  ]
+}
+
+**CRITICAL OUTPUT RULES**:
+1. Return ONLY the JSON object above, nothing else
+2. NO markdown code fences (```json or ```)
+3. NO explanatory text before or after JSON
+4. ALL string values must be valid (no null in "context" fields - use "N/A" if unknown)
+5. "total_diagrams" must equal the length of "diagrams" array
+6. Each diagram MUST have ALL fields (diagram_id, page_number, page_range, title, diagram_type, confidence, bounding_box, context)
+7. "diagram_type" must be one of: ["flowchart", "state-diagram", "block-diagram", "graph", "chart", "table", "architecture", "timeline", "tree", "network", "other"]
+8. "confidence" must be a number between 0.0 and 1.0
+9. "bounding_box" should be null (we extract full pages)
+10. "context.preceding_heading" and "context.surrounding_text" must be strings (use "N/A" if not available)
+
+**EXAM-FOCUSED QUESTION**: "If a professor asks students to 'draw and explain' a diagram from this PDF, which diagrams would they most likely choose?"
+
+Return ONLY valid JSON. Start your response with { and end with }.
+"""
+
+    # Default prompt for IDV1 diagram explanation
+    DEFAULT_IDV1_EXPLANATION_PROMPT = """You are generating ULTRA-CONCISE diagram explanations for RAPID exam-day review.
+
+I will attach a diagram image. Your task: Generate a SHORT, FOCUSED explanation (200-400 words MAX).
+
+**CRITICAL RULES**:
+1. NO verbose introductions or conclusions
+2. NO redundant descriptions of obvious visual elements
+3. FOCUS on what students need to MEMORIZE for exams
+4. Use BULLETS, not paragraphs
+5. Keep it SCANNABLE for 2-minute review
+
+**Output Structure** (Markdown format):
+
+## {{diagram_title}}
+
+**Type**: {{diagram_type}} | **Page**: {{page_number}}
+
+### What This Shows
+[ONE sentence describing the diagram's purpose]
+
+### Key Components
+[List ONLY the critical elements - use 1-2 words + brief description]
+- **Element**: What it does/represents
+- **Element**: What it does/represents
+
+### Flow/Relationships
+[Explain connections in 2-4 bullet points]
+- Connection 1
+- Connection 2
+
+### Exam Essentials
+[What professors will ask - 3-5 bullets max]
+- Fact 1
+- Fact 2
+- Fact 3
+
+### Typical Questions
+[2-3 common exam questions this diagram answers]
+1. "Question text" (X marks)
+2. "Question text" (X marks)
+
+---
+
+**LENGTH LIMIT**: 200-400 words TOTAL. Cut fluff ruthlessly.
+
+**Context available:**
+- Section: {{preceding_heading}}
+- Notes: {{surrounding_text}}
+
+Return ONLY clean Markdown. NO code fences, NO commentary.
+"""
+
     
     def __init__(
         self,
@@ -790,6 +917,144 @@ Requirements:
         # Add delay after successful API call
         if self.request_delay > 0:
             time.sleep(self.request_delay)
+        
+        return content
+    
+    def detect_diagrams_in_pdf(
+        self,
+        pdf_path: str,
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Detect diagrams in PDF using Gemini vision API.
+        
+        Args:
+            pdf_path: Path to PDF file
+            prompt: Custom prompt (if None, uses default IDV1 detection prompt)
+            
+        Returns:
+            JSON string containing diagram manifest
+            
+        Raises:
+            GeminiClientError: If detection fails
+        """
+        prompt = prompt or self.DEFAULT_IDV1_DETECTION_PROMPT
+        
+        # Get PDF metadata
+        pdf_filename = os.path.basename(pdf_path)
+        
+        # Count pages using PyMuPDF
+        try:
+            import fitz  # PyMuPDF
+            doc = fitz.open(pdf_path)
+            total_pages = len(doc)
+            doc.close()
+        except Exception as e:
+            self._log_warning(f"Failed to get page count with PyMuPDF: {e}")
+            total_pages = 0
+        
+        # Fill in template variables
+        prompt = prompt.replace('{{pdf_filename}}', pdf_filename)
+        prompt = prompt.replace('{{total_pages}}', str(total_pages))
+        prompt = prompt.replace('{{count}}', 'unknown')  # Will be filled by Gemini
+        
+        # Upload PDF and generate
+        uploaded_file = self.upload_file(pdf_path)
+        
+        self._log_info(f"Detecting diagrams in {pdf_path} ({total_pages} pages)")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                # Placeholder for development
+                import json
+                return type('Response', (), {
+                    'text': json.dumps({
+                        "source_pdf": pdf_filename,
+                        "total_pages": total_pages,
+                        "total_diagrams": 0,
+                        "detection_method": "gemini-vision",
+                        "diagrams": []
+                    })
+                })()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt, uploaded_file]
+            )
+        
+        response = self._retry_with_backoff(_generate, "Detect diagrams in PDF")
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        # Cleanup
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
+        
+        try:
+            if GEMINI_AVAILABLE and hasattr(uploaded_file, 'name'):
+                self.delete_file(uploaded_file.name)
+        except Exception as e:
+            self._log_warning(f"Failed to delete uploaded file: {e}")
+        
+        return content
+    
+    def explain_diagram_image(
+        self,
+        image_path: str,
+        diagram_info: Dict[str, Any],
+        prompt: Optional[str] = None
+    ) -> str:
+        """
+        Generate exam-focused explanation for a diagram image.
+        
+        Args:
+            image_path: Path to diagram image file
+            diagram_info: Dictionary with diagram metadata
+            prompt: Custom prompt (if None, uses default IDV1 explanation prompt)
+            
+        Returns:
+            Markdown explanation text
+            
+        Raises:
+            GeminiClientError: If explanation generation fails
+        """
+        prompt = prompt or self.DEFAULT_IDV1_EXPLANATION_PROMPT
+        
+        # Fill in template variables
+        prompt = prompt.replace('{{diagram_title}}', diagram_info.get('title', 'Diagram'))
+        prompt = prompt.replace('{{diagram_type}}', diagram_info.get('diagram_type', 'Unknown'))
+        prompt = prompt.replace('{{page_number}}', str(diagram_info.get('page_number', 'N/A')))
+        prompt = prompt.replace('{{preceding_heading}}', diagram_info.get('context', {}).get('preceding_heading', 'N/A'))
+        prompt = prompt.replace('{{surrounding_text}}', diagram_info.get('context', {}).get('surrounding_text', 'N/A'))
+        
+        # Upload image
+        uploaded_file = self.upload_file(image_path)
+        
+        self._log_info(f"Generating explanation for diagram: {diagram_info.get('diagram_id', 'unknown')}")
+        
+        def _generate():
+            if not GEMINI_AVAILABLE:
+                # Placeholder
+                return type('Response', (), {
+                    'text': f"## {diagram_info.get('title', 'Diagram')}\n\n[Explanation placeholder]"
+                })()
+            
+            return self.client.models.generate_content(
+                model=self.model,
+                contents=[prompt, uploaded_file]
+            )
+        
+        response = self._retry_with_backoff(_generate, f"Explain diagram {diagram_info.get('diagram_id', 'unknown')}")
+        content = response.text if hasattr(response, 'text') else str(response)
+        
+        # Cleanup
+        if self.request_delay > 0:
+            time.sleep(self.request_delay)
+        
+        try:
+            if GEMINI_AVAILABLE and hasattr(uploaded_file, 'name'):
+                self.delete_file(uploaded_file.name)
+        except Exception as e:
+            self._log_warning(f"Failed to delete uploaded file: {e}")
         
         return content
     

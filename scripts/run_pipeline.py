@@ -71,20 +71,24 @@ class Pipeline:
         self.mode = args.mode
         self.responses_bnv1_dir = os.path.join(self.run_dir, 'responses_bnv1')
         self.responses_qsv1_dir = os.path.join(self.run_dir, 'responses_qsv1')
-        self.responses_spqv1_dir = os.path.join(self.run_dir, 'responses_spqv1')  # Placeholder
+        self.responses_spqv1_dir = os.path.join(self.run_dir, 'responses_spqv1')
+        self.responses_idv1_dir = os.path.join(self.run_dir, 'responses_idv1')
         
         # Set active responses directory based on mode
         if self.mode == 'qsv1':
             self.responses_dir = self.responses_qsv1_dir
         elif self.mode == 'spqv1':
             self.responses_dir = self.responses_spqv1_dir
+        elif self.mode == 'idv1':
+            self.responses_dir = self.responses_idv1_dir
         else:
             self.responses_dir = self.responses_bnv1_dir
         
         # Ensure directories exist
         for directory in [self.input_dir, self.chunks_dir, 
                          self.responses_bnv1_dir, self.responses_qsv1_dir,
-                         self.responses_spqv1_dir, self.output_dir, self.logs_dir]:
+                         self.responses_spqv1_dir, self.responses_idv1_dir,
+                         self.output_dir, self.logs_dir]:
             ensure_directory(directory)
         
         # Initialize logger
@@ -665,6 +669,270 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def step_1_5_detect_diagrams_idv1(self) -> bool:
+        """Step 1.5 (IDV1): Detect diagrams using Gemini vision or manual specification."""
+        self.logger.log_step("Step 1.5: Detect Diagrams (IDV1)", "START")
+        
+        try:
+            # Output diagram manifest file
+            manifest_file = os.path.join(
+                self.responses_idv1_dir,
+                f"{self.base_name}-diagram-manifest.json"
+            )
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            cmd_args = [
+                '--input', self.input_file,
+                '--output', manifest_file,
+                '--model', self.args.model,
+                '--min-confidence', str(getattr(self.args, 'min_diagram_confidence', 0.70))
+            ]
+            
+            if api_key:
+                cmd_args.extend(['--api-key', api_key])
+            
+            # Add manual page specification if provided
+            if hasattr(self.args, 'diagram_pages') and self.args.diagram_pages:
+                cmd_args.extend(['--manual-pages', self.args.diagram_pages])
+                self.logger.info(f"Using manual diagram pages: {self.args.diagram_pages}")
+            
+            if not self._run_script('1.5_detect_diagrams.py', cmd_args):
+                raise PipelineError("Diagram detection failed")
+            
+            # Load manifest to get info
+            manifest = load_json(manifest_file)
+            num_diagrams = manifest.get('total_diagrams', 0)
+            method = manifest.get('detection_method', 'unknown')
+            
+            self.logger.info(f"Diagram manifest created: {num_diagrams} diagrams using {method} method")
+            
+            if num_diagrams == 0:
+                self.logger.warning("No diagrams detected! Check --min-diagram-confidence or use --diagram-pages for manual specification.")
+            
+            self._update_state('detect_diagrams', 'SUCCESS',
+                             manifest=manifest_file,
+                             num_diagrams=num_diagrams,
+                             method=method)
+            
+            self.logger.log_step("Step 1.5: Detect Diagrams (IDV1)", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('detect_diagrams', 'FAILED', error=str(e))
+            self.logger.log_step("Step 1.5: Detect Diagrams (IDV1)", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_2_extract_diagrams_idv1(self) -> bool:
+        """Step 2 (IDV1): Extract diagram pages as PNG images."""
+        self.logger.log_step("Step 2: Extract Diagrams (IDV1)", "START")
+        
+        try:
+            manifest_file = os.path.join(
+                self.responses_idv1_dir,
+                f"{self.base_name}-diagram-manifest.json"
+            )
+            
+            cmd_args = [
+                '--input', self.input_file,
+                '--manifest', manifest_file,
+                '--output-dir', self.responses_idv1_dir,
+                '--dpi', str(getattr(self.args, 'image_dpi', 300))
+            ]
+            
+            if not self._run_script('2_extract_diagrams.py', cmd_args):
+                raise PipelineError("Diagram extraction failed")
+            
+            # Count extracted images
+            import glob
+            image_files = glob.glob(os.path.join(self.responses_idv1_dir, f"{self.base_name}-d*.png"))
+            num_extracted = len(image_files)
+            
+            self.logger.info(f"Extracted {num_extracted} diagram images")
+            
+            self._update_state('extract_diagrams', 'SUCCESS',
+                             total_extracted=num_extracted,
+                             output_dir=self.responses_idv1_dir)
+            
+            self.logger.log_step("Step 2: Extract Diagrams (IDV1)", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('extract_diagrams', 'FAILED', error=str(e))
+            self.logger.log_step("Step 2: Extract Diagrams (IDV1)", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_3_explain_diagrams_idv1(self) -> bool:
+        """Step 3 (IDV1): Generate explanations for each diagram."""
+        self.logger.log_step("Step 3: Explain Diagrams (IDV1)", "START")
+        
+        try:
+            # Load manifest
+            manifest_file = os.path.join(
+                self.responses_idv1_dir,
+                f"{self.base_name}-diagram-manifest.json"
+            )
+            manifest = load_json(manifest_file)
+            
+            diagrams = manifest.get('diagrams', [])
+            total_diagrams = len(diagrams)
+            
+            self.logger.info(f"Generating explanations for {total_diagrams} diagrams...")
+            
+            # Get API key from environment variable
+            api_key_env = self.args.api_key_env
+            api_key = os.getenv(api_key_env)
+            
+            if not api_key:
+                self.logger.warning(
+                    f"API key not found in environment variable: {api_key_env}"
+                )
+                self.logger.warning("Running in placeholder mode")
+            
+            # Process each diagram
+            successful = 0
+            failed = 0
+            
+            # Rate limiting delay between API requests
+            delay_between_diagrams = getattr(self.args, 'api_delay', 2.0)
+            
+            for i, diagram in enumerate(diagrams):
+                diagram_id = diagram['diagram_id']
+                diagram_id_lower = diagram_id.lower()
+                
+                # Image path
+                image_file = os.path.join(
+                    self.responses_idv1_dir,
+                    f"{self.base_name}-{diagram_id_lower}.png"
+                )
+                
+                # Output explanation file
+                explanation_file = os.path.join(
+                    self.responses_idv1_dir,
+                    f"{self.base_name}-{diagram_id_lower}.md"
+                )
+                
+                # Skip if already exists (resumable)
+                if os.path.exists(explanation_file):
+                    self.logger.info(
+                        f"Diagram {diagram_id} ({i+1}/{total_diagrams}): "
+                        f"Already explained, skipping"
+                    )
+                    successful += 1
+                    continue
+                
+                # Check if image exists
+                if not os.path.exists(image_file):
+                    self.logger.error(
+                        f"Diagram {diagram_id}: Image not found: {image_file}"
+                    )
+                    failed += 1
+                    continue
+                
+                self.logger.info(
+                    f"Diagram {diagram_id} ({i+1}/{total_diagrams}): "
+                    f"Generating explanation..."
+                )
+                
+                # Build command args (ensure all values are strings)
+                context = diagram.get('context', {})
+                preceding_heading = context.get('preceding_heading') or 'N/A'
+                surrounding_text = context.get('surrounding_text') or 'N/A'
+                
+                cmd_args = [
+                    '--image', image_file,
+                    '--output', explanation_file,
+                    '--diagram-id', str(diagram_id),
+                    '--page-number', str(diagram.get('page_number', 0)),
+                    '--title', str(diagram.get('title', 'Diagram')),
+                    '--diagram-type', str(diagram.get('diagram_type', 'unknown')),
+                    '--preceding-heading', str(preceding_heading),
+                    '--surrounding-text', str(surrounding_text),
+                    '--model', str(self.args.model)
+                ]
+                
+                if api_key:
+                    cmd_args.extend(['--api-key', api_key])
+                
+                # Run explanation generation
+                if self._run_script('3_explain_diagram.py', cmd_args):
+                    successful += 1
+                    self.logger.info(
+                        f"Diagram {diagram_id} ({i+1}/{total_diagrams}): Success"
+                    )
+                    
+                    # Add delay between API requests
+                    if i < len(diagrams) - 1 and delay_between_diagrams > 0:
+                        self.logger.info(
+                            f"Waiting {delay_between_diagrams}s before next request "
+                            f"(rate limit protection)..."
+                        )
+                        time.sleep(delay_between_diagrams)
+                else:
+                    failed += 1
+                    self.logger.error(
+                        f"Diagram {diagram_id} ({i+1}/{total_diagrams}): Failed"
+                    )
+                    raise PipelineError(f"Diagram {diagram_id} explanation generation failed")
+            
+            self.logger.info(
+                f"Explanation generation complete: {successful} successful, {failed} failed"
+            )
+            
+            self._update_state('explain_diagrams', 'SUCCESS',
+                             mode='idv1',
+                             total_diagrams=total_diagrams,
+                             successful=successful,
+                             failed=failed)
+            
+            self.logger.log_step("Step 3: Explain Diagrams (IDV1)", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('explain_diagrams', 'FAILED', error=str(e))
+            self.logger.log_step("Step 3: Explain Diagrams (IDV1)", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_4_combine_idv1(self) -> bool:
+        """Step 4 (IDV1): Combine diagrams with explanations into structured markdown."""
+        self.logger.log_step("Step 4: Combine IDV1 Markdown", "START")
+        
+        try:
+            manifest_file = os.path.join(
+                self.responses_idv1_dir,
+                f"{self.base_name}-diagram-manifest.json"
+            )
+            
+            output_md = os.path.join(self.output_dir, f"{self.base_name}-idv1.md")
+            
+            if not self._run_script('4_combine_idv1.py', [
+                '--manifest', manifest_file,
+                '--responses-dir', self.responses_idv1_dir,
+                '--output', output_md,
+                '--base-name', self.base_name
+            ]):
+                raise PipelineError("IDV1 markdown combination failed")
+            
+            self.logger.info(f"Combined IDV1 markdown: {output_md}")
+            
+            self._update_state('combine_idv1', 'SUCCESS',
+                             mode='idv1',
+                             output_file=output_md)
+            
+            self.logger.log_step("Step 4: Combine IDV1 Markdown", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('combine_idv1', 'FAILED', error=str(e))
+            self.logger.log_step("Step 4: Combine IDV1 Markdown", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
     def step_6_cleanup(self, success: bool) -> bool:
         """Step 6: Clean up intermediate files."""
         self.logger.log_step("Step 6: Cleanup", "START")
@@ -707,7 +975,15 @@ class Pipeline:
         self.logger.info("=" * 80)
         self.logger.info(f"Run ID: {self.run_id}")
         self.logger.info(f"Run Directory: {self.run_dir}")
-        mode_name = "BNV1 (Better Notes)" if self.mode == 'bnv1' else "QSV1 (Quick Summaries)"
+        
+        # Display mode name
+        mode_names = {
+            'bnv1': 'BNV1 (Better Notes)',
+            'qsv1': 'QSV1 (Quick Summaries)',
+            'spqv1': 'SPQV1 (Statistically Probable Questions)',
+            'idv1': 'IDV1 (Illustration Delineation)'
+        }
+        mode_name = mode_names.get(self.mode, self.mode.upper())
         self.logger.info(f"Mode: {mode_name}")
         
         if self.args.resume:
@@ -730,36 +1006,71 @@ class Pipeline:
                 if not self.step_1_prepare_input():
                     return False
             
-            # Step 1.5: Plan semantic chunks
-            if self.args.resume and self.state.get('plan_chunks', {}).get('status') == 'SUCCESS':
-                self.logger.info("Step 1.5: Already completed, skipping")
-                self.chunk_plan_file = self.state['plan_chunks'].get('chunk_plan')
-            else:
-                if not self.step_1_5_plan_chunks():
-                    return False
-            
-            # Step 2: Chunk PDF using semantic boundaries
-            if self.args.resume and self.state.get('chunk_pdf', {}).get('status') == 'SUCCESS':
-                self.logger.info("Step 2: Already completed, skipping")
-            else:
-                if not self.step_2_chunk_pdf():
-                    return False
-            
-            # Step 3 & 4: Mode-specific processing
-            if self.mode == 'spqv1':
-                # SPQV1 mode: Extract AUX then generate questions
-                if not self.step_3_generate_spqv1_chunks():
-                    return False
+            # Step 1.5 & 2 & 3 & 4: Mode-specific processing
+            if self.mode == 'idv1':
+                # IDV1 mode: Detect diagrams, extract images, explain, and combine
+                # No chunking needed for IDV1
                 
-                if not self.step_4_generate_spqv1_questions():
-                    return False
-            else:
-                # BNV1/QSV1 mode: Generate notes then combine
-                if not self.step_3_generate_chunks():
-                    return False
+                # Step 1.5 (IDV1): Detect diagrams
+                if self.args.resume and self.state.get('detect_diagrams', {}).get('status') == 'SUCCESS':
+                    self.logger.info("Step 1.5 (IDV1): Already completed, skipping")
+                else:
+                    if not self.step_1_5_detect_diagrams_idv1():
+                        return False
                 
-                if not self.step_4_combine_markdown():
-                    return False
+                # Step 2 (IDV1): Extract diagram images
+                if self.args.resume and self.state.get('extract_diagrams', {}).get('status') == 'SUCCESS':
+                    self.logger.info("Step 2 (IDV1): Already completed, skipping")
+                else:
+                    if not self.step_2_extract_diagrams_idv1():
+                        return False
+                
+                # Step 3 (IDV1): Explain diagrams
+                if self.args.resume and self.state.get('explain_diagrams', {}).get('status') == 'SUCCESS':
+                    self.logger.info("Step 3 (IDV1): Already completed, skipping")
+                else:
+                    if not self.step_3_explain_diagrams_idv1():
+                        return False
+                
+                # Step 4 (IDV1): Combine diagrams with explanations
+                if self.args.resume and self.state.get('combine_idv1', {}).get('status') == 'SUCCESS':
+                    self.logger.info("Step 4 (IDV1): Already completed, skipping")
+                else:
+                    if not self.step_4_combine_idv1():
+                        return False
+            else:
+                # BNV1/QSV1/SPQV1 modes: Use chunking
+                
+                # Step 1.5: Plan semantic chunks
+                if self.args.resume and self.state.get('plan_chunks', {}).get('status') == 'SUCCESS':
+                    self.logger.info("Step 1.5: Already completed, skipping")
+                    self.chunk_plan_file = self.state['plan_chunks'].get('chunk_plan')
+                else:
+                    if not self.step_1_5_plan_chunks():
+                        return False
+                
+                # Step 2: Chunk PDF using semantic boundaries
+                if self.args.resume and self.state.get('chunk_pdf', {}).get('status') == 'SUCCESS':
+                    self.logger.info("Step 2: Already completed, skipping")
+                else:
+                    if not self.step_2_chunk_pdf():
+                        return False
+                
+                # Step 3 & 4: Mode-specific processing
+                if self.mode == 'spqv1':
+                    # SPQV1 mode: Extract AUX then generate questions
+                    if not self.step_3_generate_spqv1_chunks():
+                        return False
+                    
+                    if not self.step_4_generate_spqv1_questions():
+                        return False
+                else:
+                    # BNV1/QSV1 mode: Generate notes then combine
+                    if not self.step_3_generate_chunks():
+                        return False
+                    
+                    if not self.step_4_combine_markdown():
+                        return False
             
             # Step 5: Convert to PDF
             if not self.step_5_convert_to_pdf():
@@ -799,6 +1110,14 @@ class Pipeline:
                         self.logger.info(f"  - {self.base_name}-spqv1-qb.md (Question Bank)")
                     if os.path.exists(qb_pdf):
                         self.logger.info(f"  - {self.base_name}-spqv1-qb.pdf (Question Bank)")
+                
+                # Show diagram info if IDV1 mode
+                if self.mode == 'idv1':
+                    manifest_file = os.path.join(self.responses_idv1_dir, f"{self.base_name}-diagram-manifest.json")
+                    if os.path.exists(manifest_file):
+                        manifest = load_json(manifest_file)
+                        num_diagrams = manifest.get('total_diagrams', 0)
+                        self.logger.info(f"  Total diagrams processed: {num_diagrams}")
             else:
                 self.logger.error("PIPELINE FAILED")
                 self.logger.error(f"Check logs in: {self.logs_dir}")
