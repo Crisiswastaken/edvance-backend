@@ -83,10 +83,13 @@ def main():
     
     args = parse_generate_args()
     
+    # Get API key from environment variable
+    api_key = os.getenv('GEMINI_API_KEY')
+    
     success = generate_bnv1_chunk(
         args.input,
         args.output,
-        api_key=args.api_key,
+        api_key=api_key,
         model=args.model,
         mode=args.mode
     )

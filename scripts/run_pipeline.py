@@ -138,6 +138,37 @@ class Pipeline:
         }
         self._save_state()
     
+    def _sanitize_command_for_logging(self, cmd: list) -> str:
+        """
+        Sanitize command for logging by masking sensitive information.
+        
+        Args:
+            cmd: Command list to sanitize
+            
+        Returns:
+            Sanitized command string safe for logging
+        """
+        sanitized = []
+        mask_next = False
+        
+        for arg in cmd:
+            if mask_next:
+                # Mask the value after sensitive flags
+                sanitized.append('***REDACTED***')
+                mask_next = False
+            elif arg in ['--api-key', '--password', '--secret', '--token']:
+                # Flag that indicates next argument should be masked
+                sanitized.append(arg)
+                mask_next = True
+            elif any(arg.startswith(f'{flag}=') for flag in ['--api-key', '--password', '--secret', '--token']):
+                # Handle --flag=value format
+                flag_name = arg.split('=')[0]
+                sanitized.append(f'{flag_name}=***REDACTED***')
+            else:
+                sanitized.append(arg)
+        
+        return ' '.join(sanitized)
+    
     def _run_script(self, script_name: str, args_list: list) -> bool:
         """
         Run a pipeline script as subprocess.
@@ -156,7 +187,9 @@ class Pipeline:
         
         cmd = [sys.executable, script_path] + args_list
         
-        self.logger.info(f"Running: {' '.join(cmd)}")
+        # Log sanitized command (with sensitive data masked)
+        sanitized_cmd = self._sanitize_command_for_logging(cmd)
+        self.logger.info(f"Running: {sanitized_cmd}")
         
         try:
             result = subprocess.run(
@@ -248,18 +281,11 @@ class Pipeline:
                 f"{self.base_name}-chunk-plan.json"
             )
             
-            # Get API key from environment variable
-            api_key_env = self.args.api_key_env
-            api_key = os.getenv(api_key_env)
-            
             cmd_args = [
                 '--input', self.input_file,
                 '--output', self.chunk_plan_file,
                 '--fallback-pages', str(self.args.chunk_pages)
             ]
-            
-            if api_key:
-                cmd_args.extend(['--api-key', api_key])
             
             if not self._run_script('1.5_plan_chunks.py', cmd_args):
                 raise PipelineError("Semantic chunk planning failed")
@@ -341,16 +367,6 @@ class Pipeline:
             
             self.logger.info(f"Generating {mode_name} for {total_chunks} chunks...")
             
-            # Get API key from environment variable
-            api_key_env = self.args.api_key_env
-            api_key = os.getenv(api_key_env)
-            
-            if not api_key:
-                self.logger.warning(
-                    f"API key not found in environment variable: {api_key_env}"
-                )
-                self.logger.warning("Running in placeholder mode")
-            
             # Process each chunk
             successful = 0
             failed = 0
@@ -390,9 +406,6 @@ class Pipeline:
                     '--model', self.args.model,
                     '--mode', self.mode
                 ]
-                
-                if api_key:
-                    cmd_args.extend(['--api-key', api_key])
                 
                 # Run generation
                 if self._run_script('3_summarize_chunk.py', cmd_args):
@@ -451,16 +464,6 @@ class Pipeline:
             
             self.logger.info(f"Generating SPQV1 AUX for {total_chunks} chunks...")
             
-            # Get API key from environment variable
-            api_key_env = self.args.api_key_env
-            api_key = os.getenv(api_key_env)
-            
-            if not api_key:
-                self.logger.warning(
-                    f"API key not found in environment variable: {api_key_env}"
-                )
-                self.logger.warning("Running in placeholder mode")
-            
             # Process each chunk
             successful = 0
             failed = 0
@@ -509,9 +512,6 @@ class Pipeline:
                     '--model', self.args.model
                 ]
                 
-                if api_key:
-                    cmd_args.extend(['--api-key', api_key])
-                
                 # Run generation
                 if self._run_script('3_generate_spqv1_aux.py', cmd_args):
                     successful += 1
@@ -559,10 +559,6 @@ class Pipeline:
         try:
             output_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1.md")
             
-            # Get API key from environment variable
-            api_key_env = self.args.api_key_env
-            api_key = os.getenv(api_key_env)
-            
             cmd_args = [
                 '--responses-dir', self.responses_dir,
                 '--output', output_md,
@@ -571,8 +567,6 @@ class Pipeline:
                 '--save-intermediate'  # Save intermediate files for debugging
             ]
             
-            if api_key:
-                cmd_args.extend(['--api-key', api_key])
             # Add --generate-qb flag if QB generation requested
             if getattr(self.args, 'generate_qb', True):  # Default to True for SPQV1
                 cmd_args.append('--generate-qb')

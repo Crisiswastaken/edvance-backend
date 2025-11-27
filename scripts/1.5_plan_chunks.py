@@ -301,10 +301,13 @@ def main():
     
     args = parse_plan_chunks_args()
     
+    # Get API key from environment variable
+    api_key = os.getenv('GEMINI_API_KEY')
+    
     success = plan_semantic_chunks(
         args.input,
         args.output,
-        args.api_key,
+        api_key,
         args.fallback_pages
     )
     

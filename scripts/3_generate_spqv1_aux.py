@@ -192,12 +192,6 @@ def main():
     )
     
     parser.add_argument(
-        '--api-key',
-        type=str,
-        help='Gemini API key (or set GEMINI_API_KEY env var)'
-    )
-    
-    parser.add_argument(
         '--model',
         type=str,
         default='gemini-2.0-flash-001',
@@ -207,6 +201,9 @@ def main():
     args = parser.parse_args()
     
     setup_basic_logging()
+    
+    # Get API key from environment variable
+    api_key = os.getenv('GEMINI_API_KEY')
     
     # Parse chunk info (can be JSON string or file path)
     if os.path.exists(args.chunk_info):
@@ -223,7 +220,7 @@ def main():
         args.output,
         args.chunk_index,
         chunk_info,
-        api_key=args.api_key,
+        api_key=api_key,
         model=args.model
     )
     

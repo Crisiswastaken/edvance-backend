@@ -734,12 +734,6 @@ def main():
     )
     
     parser.add_argument(
-        '--api-key',
-        type=str,
-        help='Gemini API key (or set GEMINI_API_KEY env var)'
-    )
-    
-    parser.add_argument(
         '--model',
         type=str,
         default='gemini-2.0-flash-001',
@@ -803,6 +797,9 @@ def main():
     
     setup_basic_logging()
     
+    # Get API key from environment variable
+    api_key = os.getenv('GEMINI_API_KEY')
+    
     try:
         # Step 4a: Combine AUX files
         combined_aux = combine_aux_files(args.responses_dir, args.base_name)
@@ -840,7 +837,7 @@ def main():
         # Step 4c: Generate questions from filtered topics
         questions_data = generate_questions_from_aux(
             filtered_aux,
-            api_key=args.api_key,
+            api_key=api_key,
             model=args.model
         )
         

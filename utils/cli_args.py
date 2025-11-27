@@ -261,13 +261,7 @@ def parse_generate_args():
     )
     
     parser.add_argument(
-        '--api-key',
-        type=str,
-        help='Gemini API key (or set GEMINI_API_KEY env var)'
-    )
-    
-    parser.add_argument(
-        '--model',
+        '--model',  
         type=str,
         default='gemini-2.0-flash-001',
         help='Gemini model name (default: gemini-2.0-flash-001)'
@@ -383,12 +377,6 @@ def parse_plan_chunks_args():
         type=str,
         required=True,
         help='Output JSON file path for chunk plan'
-    )
-    
-    parser.add_argument(
-        '--api-key',
-        type=str,
-        help='Gemini API key (or set GEMINI_API_KEY env var)'
     )
     
     parser.add_argument(
