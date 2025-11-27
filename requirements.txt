@@ -11,6 +11,11 @@ PyMuPDF>=1.23.0  # For page counting and semantic chunk extraction
 docx2pdf>=0.1.8; sys_platform == 'win32' or sys_platform == 'darwin'
 # For Linux, install LibreOffice separately
 
+# PowerPoint to PDF conversion
+python-pptx>=0.6.21  # For .pptx parsing and conversion
+Pillow>=10.0.0  # Image processing for slide rendering
+comtypes>=1.2.0; sys_platform == 'win32'  # Windows PowerPoint COM automation
+
 # Gemini API
 google-genai>=0.3.0
 

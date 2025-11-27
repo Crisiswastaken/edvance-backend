@@ -21,7 +21,8 @@ import shutil
 import time
 import json
 from pathlib import Path
-from typing import Optional, Dict, Any
+from datetime import datetime
+from typing import Optional, Dict, Any, List
 
 # Load environment variables from .env file
 from dotenv import load_dotenv
@@ -61,37 +62,50 @@ class Pipeline:
         self.run_id = args.resume or generate_run_id()
         self.run_dir = os.path.join(args.output_dir, self.run_id)
         
-        # Create run directory structure
+        # Multi-mode support
+        self.modes = getattr(args, 'modes', [args.mode]) if hasattr(args, 'mode') else ['bnv1']
+        self.mode = args.mode  # Keep for backward compatibility
+        
+        # Create NEW multi-mode directory structure
         self.input_dir = os.path.join(self.run_dir, 'input')
-        self.chunks_dir = os.path.join(self.run_dir, 'chunks')
-        self.output_dir = os.path.join(self.run_dir, 'output')
+        self.preprocessing_dir = os.path.join(self.run_dir, 'preprocessing')
+        self.chunks_dir = os.path.join(self.preprocessing_dir, 'chunks')
         self.logs_dir = os.path.join(self.run_dir, 'logs')
         
-        # Mode-specific response directories
-        self.mode = args.mode
-        self.responses_bnv1_dir = os.path.join(self.run_dir, 'responses_bnv1')
-        self.responses_qsv1_dir = os.path.join(self.run_dir, 'responses_qsv1')
-        self.responses_spqv1_dir = os.path.join(self.run_dir, 'responses_spqv1')  # Placeholder
+        # Mode-specific directories
+        self.mode_dirs = {}
+        self.responses_dirs = {}
+        self.output_dirs = {}
         
-        # Set active responses directory based on mode
-        if self.mode == 'qsv1':
-            self.responses_dir = self.responses_qsv1_dir
-        elif self.mode == 'spqv1':
-            self.responses_dir = self.responses_spqv1_dir
-        else:
-            self.responses_dir = self.responses_bnv1_dir
+        for mode in self.modes:
+            mode_dir = os.path.join(self.run_dir, mode)
+            self.mode_dirs[mode] = mode_dir
+            self.responses_dirs[mode] = os.path.join(mode_dir, 'responses')
+            self.output_dirs[mode] = os.path.join(mode_dir, 'output')
         
-        # Ensure directories exist
-        for directory in [self.input_dir, self.chunks_dir, 
-                         self.responses_bnv1_dir, self.responses_qsv1_dir,
-                         self.responses_spqv1_dir, self.output_dir, self.logs_dir]:
-            ensure_directory(directory)
+        # Backward compatibility: set old directory names to first mode
+        if self.modes:
+            first_mode = self.modes[0]
+            self.responses_dir = self.responses_dirs[first_mode]
+            self.output_dir = self.output_dirs[first_mode]
+        
+        # Ensure all directories exist
+        ensure_directory(self.input_dir)
+        ensure_directory(self.preprocessing_dir)
+        ensure_directory(self.chunks_dir)
+        ensure_directory(self.logs_dir)
+        
+        for mode in self.modes:
+            ensure_directory(self.mode_dirs[mode])
+            ensure_directory(self.responses_dirs[mode])
+            ensure_directory(self.output_dirs[mode])
         
         # Initialize logger
         self.logger = create_run_logger(
             self.run_id,
             self.run_dir,
-            verbose=args.verbose
+            verbose=args.verbose,
+            quiet=getattr(args, 'quiet', False)
         )
         
         # State tracking
@@ -181,22 +195,23 @@ class Pipeline:
             extension = get_extension(input_path)
             
             # Determine target file
-            if extension == '.docx':
-                # Copy DOCX, will convert to PDF
-                docx_path = os.path.join(self.input_dir, f"{self.base_name}.docx")
-                safe_copy(input_path, docx_path)
-                self.logger.info(f"Copied DOCX: {docx_path}")
+            if extension in ['.docx', '.ppt', '.pptx']:
+                # Copy document, will convert to PDF
+                doc_path = os.path.join(self.input_dir, f"{self.base_name}{extension}")
+                safe_copy(input_path, doc_path)
+                self.logger.info(f"Copied {extension.upper()}: {doc_path}")
                 
                 self.input_file = os.path.join(self.input_dir, f"{self.base_name}.pdf")
                 
-                # Convert DOCX to PDF
-                self.logger.info("Converting DOCX to PDF...")
+                # Convert to PDF
+                file_type = 'DOCX' if extension == '.docx' else 'PowerPoint'
+                self.logger.info(f"Converting {file_type} to PDF...")
                 
-                if not self._run_script('1_convert_docx_to_pdf.py', [
-                    '--input', docx_path,
+                if not self._run_script('1_convert_to_pdf.py', [
+                    '--input', doc_path,
                     '--output', self.input_file
                 ]):
-                    raise PipelineError("DOCX to PDF conversion failed")
+                    raise PipelineError(f"{file_type} to PDF conversion failed")
                 
                 self.logger.info(f"Conversion successful: {self.input_file}")
                 
@@ -207,7 +222,7 @@ class Pipeline:
                 self.logger.info(f"Copied PDF: {self.input_file}")
                 
             else:
-                raise PipelineError(f"Unsupported file type: {extension}")
+                raise PipelineError(f"Unsupported file type: {extension} (expected .pdf, .docx, .ppt, or .pptx)")
             
             self._update_state('prepare_input', 'SUCCESS', 
                              input_file=self.input_file,
@@ -618,6 +633,72 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def step_4_5_export_json(self) -> bool:
+        """Step 4.5: Export combined markdown to JSON."""
+        mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
+        self.logger.log_step("Step 4.5: Export JSON", "START")
+        
+        try:
+            input_md = os.path.join(self.output_dir, f"{self.base_name}{mode_suffix}.md")
+            output_json = os.path.join(self.output_dir, f"{self.base_name}{mode_suffix}.json")
+            
+            # Get manifest path
+            manifest_path = os.path.join(self.chunks_dir, f"{self.base_name}-manifest.json")
+            
+            cmd_args = [
+                '--input', input_md,
+                '--output', output_json,
+                '--mode', self.mode,
+                '--base-name', self.base_name,
+                '--model', self.args.model
+            ]
+            
+            if os.path.exists(manifest_path):
+                cmd_args.extend(['--manifest', manifest_path])
+            
+            if not self._run_script('5.5_export_json.py', cmd_args):
+                raise PipelineError("JSON export failed")
+            
+            self.logger.info(f"JSON exported: {output_json}")
+            
+            # Also export QB JSON if it exists (SPQV1 mode)
+            qb_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.md")
+            qb_json = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.json")
+            
+            if self.mode == 'spqv1' and os.path.exists(qb_md):
+                self.logger.info("Exporting SPQV1-QB JSON...")
+                cmd_args_qb = [
+                    '--input', qb_md,
+                    '--output', qb_json,
+                    '--mode', 'spqv1',
+                    '--base-name', f"{self.base_name}-qb",
+                    '--model', self.args.model
+                ]
+                
+                if os.path.exists(manifest_path):
+                    cmd_args_qb.extend(['--manifest', manifest_path])
+                
+                if self._run_script('5.5_export_json.py', cmd_args_qb):
+                    self.logger.info(f"SPQV1-QB JSON exported: {qb_json}")
+                else:
+                    self.logger.warning("Failed to export QB JSON, but continuing")
+            
+            state_key = f'export_{self.mode}_json'
+            self._update_state(state_key, 'SUCCESS',
+                             mode=self.mode,
+                             output_file=output_json,
+                             qb_json=qb_json if os.path.exists(qb_json) else None)
+            
+            self.logger.log_step("Step 4.5: Export JSON", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            state_key = f'export_{self.mode}_json'
+            self._update_state(state_key, 'FAILED', error=str(e))
+            self.logger.log_step("Step 4.5: Export JSON", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
     def step_5_convert_to_pdf(self) -> bool:
         """Step 5: Convert combined markdown to PDF."""
         mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
@@ -665,6 +746,73 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def run_mode_pipeline(self, mode: str) -> Dict[str, Any]:
+        """
+        Run pipeline for a specific mode.
+        
+        Args:
+            mode: Mode to run ('bnv1', 'qsv1', or 'spqv1')
+            
+        Returns:
+            Dictionary with mode result status
+        """
+        mode_result = {
+            'mode': mode,
+            'status': 'PENDING',
+            'started_at': None,
+            'completed_at': None,
+            'error': None
+        }
+        
+        try:
+            mode_result['started_at'] = datetime.now().isoformat()
+            mode_name = mode.upper()
+            self.logger.info(f"\n{'=' * 60}")
+            self.logger.info(f"STARTING {mode_name} PIPELINE")
+            self.logger.info(f"{'=' * 60}\n")
+            
+            # Set active directories for this mode
+            self.mode = mode
+            self.responses_dir = self.responses_dirs[mode]
+            self.output_dir = self.output_dirs[mode]
+            
+            # Run mode-specific steps
+            if mode == 'spqv1':
+                # SPQV1: Extract AUX then generate questions
+                if not self.step_3_generate_spqv1_chunks():
+                    raise PipelineError(f"{mode_name} AUX generation failed")
+                
+                if not self.step_4_generate_spqv1_questions():
+                    raise PipelineError(f"{mode_name} question generation failed")
+            else:
+                # BNV1/QSV1: Generate notes then combine
+                if not self.step_3_generate_chunks():
+                    raise PipelineError(f"{mode_name} chunk generation failed")
+                
+                if not self.step_4_combine_markdown():
+                    raise PipelineError(f"{mode_name} markdown combination failed")
+            
+            # Common steps for all modes
+            if not self.step_4_5_export_json():
+                raise PipelineError(f"{mode_name} JSON export failed")
+            
+            if not self.step_5_convert_to_pdf():
+                raise PipelineError(f"{mode_name} PDF conversion failed")
+            
+            mode_result['status'] = 'SUCCESS'
+            mode_result['completed_at'] = datetime.now().isoformat()
+            self.logger.info(f"\n{mode_name} pipeline completed successfully")
+            
+        except Exception as e:
+            mode_result['status'] = 'FAILED'
+            mode_result['error'] = {
+                'message': str(e),
+                'type': type(e).__name__
+            }
+            self.logger.error(f"{mode.upper()} pipeline failed: {e}", exc_info=True)
+        
+        return mode_result
+    
     def step_6_cleanup(self, success: bool) -> bool:
         """Step 6: Clean up intermediate files."""
         self.logger.log_step("Step 6: Cleanup", "START")
@@ -697,18 +845,17 @@ class Pipeline:
     
     def run(self) -> bool:
         """
-        Run the complete pipeline.
+        Run the complete multi-mode pipeline.
         
         Returns:
-            True if pipeline completed successfully
+            True if pipeline completed successfully or partially
         """
         self.logger.info("=" * 80)
-        self.logger.info("AI STUDY NOTE SUMMARIZER - PIPELINE START")
+        self.logger.info("AI STUDY NOTE SUMMARIZER - MULTI-MODE PIPELINE START")
         self.logger.info("=" * 80)
         self.logger.info(f"Run ID: {self.run_id}")
         self.logger.info(f"Run Directory: {self.run_dir}")
-        mode_name = "BNV1 (Better Notes)" if self.mode == 'bnv1' else "QSV1 (Quick Summaries)"
-        self.logger.info(f"Mode: {mode_name}")
+        self.logger.info(f"Modes: {', '.join(self.modes)}")
         
         if self.args.resume:
             self.logger.info(f"Resuming previous run: {self.run_id}")
@@ -719,8 +866,16 @@ class Pipeline:
         
         # Track overall success
         pipeline_success = False
+        mode_results = {}
         
         try:
+            # ================================================================
+            # PREPROCESSING PHASE (Shared across all modes)
+            # ================================================================
+            self.logger.info("\n" + "=" * 80)
+            self.logger.info("PREPROCESSING PHASE (Shared)")
+            self.logger.info("=" * 80 + "\n")
+            
             # Step 1: Prepare input
             if self.args.resume and self.state.get('prepare_input', {}).get('status') == 'SUCCESS':
                 self.logger.info("Step 1: Already completed, skipping")
@@ -745,33 +900,40 @@ class Pipeline:
                 if not self.step_2_chunk_pdf():
                     return False
             
-            # Step 3 & 4: Mode-specific processing
-            if self.mode == 'spqv1':
-                # SPQV1 mode: Extract AUX then generate questions
-                if not self.step_3_generate_spqv1_chunks():
-                    return False
-                
-                if not self.step_4_generate_spqv1_questions():
-                    return False
-            else:
-                # BNV1/QSV1 mode: Generate notes then combine
-                if not self.step_3_generate_chunks():
-                    return False
-                
-                if not self.step_4_combine_markdown():
-                    return False
+            # ================================================================
+            # MODE EXECUTION PHASE (Run each mode)
+            # ================================================================
+            self.logger.info("\n" + "=" * 80)
+            self.logger.info("MODE EXECUTION PHASE")
+            self.logger.info("=" * 80 + "\n")
             
-            # Step 5: Convert to PDF
-            if not self.step_5_convert_to_pdf():
-                return False
+            # Execute each mode sequentially
+            for mode in self.modes:
+                mode_result = self.run_mode_pipeline(mode)
+                mode_results[mode] = mode_result
+                
+                # Update state for this mode
+                self.state[f'mode_{mode}'] = mode_result
+                self._save_state()
             
-            # Mark pipeline as successful
-            pipeline_success = True
+            # Determine overall status
+            succeeded = [m for m, r in mode_results.items() if r['status'] == 'SUCCESS']
+            failed = [m for m, r in mode_results.items() if r['status'] == 'FAILED']
+            
+            overall_success = len(failed) == 0
+            partial_success = len(succeeded) > 0 and len(failed) > 0
+            
+            pipeline_success = overall_success or partial_success
             
             # Step 6: Cleanup
-            self.step_6_cleanup(success=True)
+            self.step_6_cleanup(success=overall_success)
             
-            return True
+            # ================================================================
+            # SUMMARY
+            # ================================================================
+            self._print_summary(mode_results, succeeded, failed)
+            
+            return pipeline_success
             
         except Exception as e:
             self.logger.error(f"Pipeline failed with exception: {e}", exc_info=True)
@@ -781,29 +943,56 @@ class Pipeline:
             # Always attempt cleanup (will keep files if failed)
             if not pipeline_success:
                 self.step_6_cleanup(success=False)
-            
-            # Print summary
-            mode_suffix = f"-{self.mode}" if self.mode else "-bnv1"
-            self.logger.info("=" * 80)
-            if pipeline_success:
-                self.logger.info("PIPELINE COMPLETED SUCCESSFULLY")
-                self.logger.info(f"Output files in: {self.output_dir}")
-                self.logger.info(f"  - {self.base_name}{mode_suffix}.md")
-                self.logger.info(f"  - {self.base_name}{mode_suffix}.pdf")
+    
+    def _print_summary(self, mode_results: Dict[str, Dict], succeeded: List[str], failed: List[str]) -> None:
+        """Print pipeline execution summary."""
+        self.logger.info("\n" + "=" * 80)
+        self.logger.info("PIPELINE SUMMARY")
+        self.logger.info("=" * 80)
+        
+        self.logger.info(f"Requested Modes: {len(self.modes)}")
+        self.logger.info(f"Succeeded: {len(succeeded)} ({', '.join(succeeded) if succeeded else 'none'})")
+        self.logger.info(f"Failed: {len(failed)} ({', '.join(failed) if failed else 'none'})")
+        
+        # Show output files for successful modes
+        if succeeded:
+            self.logger.info("\nOutput files:")
+            for mode in succeeded:
+                output_dir = self.output_dirs[mode]
+                self.logger.info(f"\n  {mode.upper()}:")
+                self.logger.info(f"    Directory: {output_dir}")
                 
-                # Show QB files if SPQV1 mode
-                if self.mode == 'spqv1':
-                    qb_md = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.md")
-                    qb_pdf = os.path.join(self.output_dir, f"{self.base_name}-spqv1-qb.pdf")
+                # List generated files
+                mode_suffix = f"-{mode}"
+                md_file = os.path.join(output_dir, f"{self.base_name}{mode_suffix}.md")
+                pdf_file = os.path.join(output_dir, f"{self.base_name}{mode_suffix}.pdf")
+                json_file = os.path.join(output_dir, f"{self.base_name}{mode_suffix}.json")
+                
+                if os.path.exists(md_file):
+                    self.logger.info(f"    - {self.base_name}{mode_suffix}.md")
+                if os.path.exists(pdf_file):
+                    self.logger.info(f"    - {self.base_name}{mode_suffix}.pdf")
+                if os.path.exists(json_file):
+                    self.logger.info(f"    - {self.base_name}{mode_suffix}.json")
+                
+                # SPQV1 QB files
+                if mode == 'spqv1':
+                    qb_md = os.path.join(output_dir, f"{self.base_name}-spqv1-qb.md")
+                    qb_pdf = os.path.join(output_dir, f"{self.base_name}-spqv1-qb.pdf")
+                    qb_json = os.path.join(output_dir, f"{self.base_name}-spqv1-qb.json")
+                    
                     if os.path.exists(qb_md):
-                        self.logger.info(f"  - {self.base_name}-spqv1-qb.md (Question Bank)")
+                        self.logger.info(f"    - {self.base_name}-spqv1-qb.md (Question Bank)")
                     if os.path.exists(qb_pdf):
-                        self.logger.info(f"  - {self.base_name}-spqv1-qb.pdf (Question Bank)")
-            else:
-                self.logger.error("PIPELINE FAILED")
-                self.logger.error(f"Check logs in: {self.logs_dir}")
-                self.logger.error("Intermediate files preserved for debugging")
-            self.logger.info("=" * 80)
+                        self.logger.info(f"    - {self.base_name}-spqv1-qb.pdf (Question Bank)")
+                    if os.path.exists(qb_json):
+                        self.logger.info(f"    - {self.base_name}-spqv1-qb.json (Question Bank)")
+        
+        if failed:
+            self.logger.error(f"\nFailed modes: {', '.join(failed)}")
+            self.logger.error(f"Check logs in: {self.logs_dir}")
+        
+        self.logger.info("=" * 80)
 
 
 def main():

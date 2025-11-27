@@ -294,6 +294,7 @@ Requirements:
         max_retries: int = 3,
         base_delay: float = 1.0,
         request_delay: float = 0.5,
+        timeout: float = 120.0,
         logger: Optional[Any] = None
     ):
         """
@@ -305,6 +306,7 @@ Requirements:
             max_retries: Maximum number of retry attempts
             base_delay: Base delay for exponential backoff (seconds)
             request_delay: Delay after each successful request (seconds) to avoid rate limits
+            timeout: Request timeout in seconds (default: 120s)
             logger: Logger instance
         """
         self.api_key = api_key or os.getenv('GEMINI_API_KEY')
@@ -318,7 +320,13 @@ Requirements:
         self.max_retries = max_retries
         self.base_delay = base_delay
         self.request_delay = request_delay
+        self.timeout = timeout
         self.logger = logger
+        
+        # Quota tracking
+        self.requests_made = 0
+        self.tokens_used = 0
+        self.last_request_time = None
         
         # Initialize client
         if GEMINI_AVAILABLE:
@@ -574,6 +582,10 @@ Requirements:
         
         self._log_info(f"BNV1 generated ({len(content)} chars)")
         
+        # Track request
+        estimated_tokens = len(content) // 4  # Rough estimate: 1 token ≈ 4 chars
+        self._track_request(tokens=estimated_tokens)
+        
         # Add a small delay after successful API call to avoid rate limits
         if self.request_delay > 0:
             time.sleep(self.request_delay)
@@ -806,6 +818,41 @@ Requirements:
                 self._log_debug(f"Deleted file: {file_name}")
         except Exception as e:
             self._log_warning(f"Failed to delete file {file_name}: {e}")
+    
+    def _track_request(self, tokens: int = 0) -> None:
+        """
+        Track API request for quota monitoring.
+        
+        Args:
+            tokens: Estimated tokens used (if known)
+        """
+        self.requests_made += 1
+        self.tokens_used += tokens
+        self.last_request_time = time.time()
+        
+        self._log_debug(
+            f"Request #{self.requests_made} | "
+            f"Total tokens: {self.tokens_used}"
+        )
+    
+    def get_usage_stats(self) -> Dict[str, Any]:
+        """
+        Get current API usage statistics.
+        
+        Returns:
+            Dictionary with usage stats
+        """
+        return {
+            'requests_made': self.requests_made,
+            'tokens_used': self.tokens_used,
+            'last_request_time': self.last_request_time
+        }
+    
+    def reset_usage_stats(self) -> None:
+        """Reset usage statistics counters."""
+        self.requests_made = 0
+        self.tokens_used = 0
+        self.last_request_time = None
 
 
 def create_gemini_client(

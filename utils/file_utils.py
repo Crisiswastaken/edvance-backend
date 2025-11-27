@@ -9,6 +9,7 @@ import shutil
 import tempfile
 import json
 import sys
+import time
 from pathlib import Path
 from typing import Optional, Dict, Any
 from contextlib import contextmanager
@@ -75,12 +76,37 @@ def atomic_write(filepath: str, content: bytes, mode: str = 'wb') -> None:
             with os.fdopen(fd, mode) as f:
                 f.write(content)
             
-            # Atomic rename
-            os.replace(temp_path, filepath)
+            # Atomic rename with Windows retry logic
+            # Windows can hold file locks briefly, so retry with exponential backoff
+            max_retries = 5
+            retry_delay = 0.1  # Start with 100ms
+            
+            for attempt in range(max_retries):
+                try:
+                    # Close any open handles to the target file (Windows specific)
+                    if os.path.exists(filepath):
+                        # Force garbage collection to close any lingering handles
+                        import gc
+                        gc.collect()
+                        time.sleep(0.05)  # Brief pause for handles to close
+                    
+                    os.replace(temp_path, filepath)
+                    break  # Success!
+                except PermissionError as pe:
+                    if attempt < max_retries - 1:
+                        # Retry with exponential backoff
+                        time.sleep(retry_delay)
+                        retry_delay *= 2
+                    else:
+                        # Final attempt failed
+                        raise pe
         except Exception as e:
             # Clean up temp file on error
             if os.path.exists(temp_path):
-                os.remove(temp_path)
+                try:
+                    os.remove(temp_path)
+                except:
+                    pass  # Ignore cleanup errors
             raise e
             
     except Exception as e:
@@ -406,3 +432,238 @@ def clean_markdown(markdown_text: str) -> str:
         markdown_text += '\n'
     
     return markdown_text
+
+
+# ============================================================================
+# Enhanced Error Handling - Validation Utilities
+# ============================================================================
+
+def check_disk_space(path: str, required_mb: int = 100) -> bool:
+    """
+    Check if sufficient disk space is available.
+    
+    Args:
+        path: Directory path to check
+        required_mb: Required space in megabytes
+        
+    Returns:
+        True if sufficient space available
+        
+    Raises:
+        FileOperationError: If disk space check fails
+    """
+    try:
+        stat = shutil.disk_usage(path)
+        available_mb = stat.free / (1024 * 1024)
+        
+        if available_mb < required_mb:
+            raise FileOperationError(
+                f"Insufficient disk space: {available_mb:.1f}MB available, "
+                f"{required_mb}MB required"
+            )
+        
+        return True
+    except Exception as e:
+        if isinstance(e, FileOperationError):
+            raise
+        raise FileOperationError(f"Failed to check disk space: {e}")
+
+
+def validate_write_permissions(directory: str) -> bool:
+    """
+    Validate write permissions for a directory.
+    
+    Args:
+        directory: Directory path to check
+        
+    Returns:
+        True if directory is writable
+        
+    Raises:
+        FileOperationError: If directory is not writable
+    """
+    try:
+        # Create directory if it doesn't exist
+        if not os.path.exists(directory):
+            ensure_directory(directory)
+        
+        # Try to create a temporary file
+        test_file = os.path.join(directory, '.write_test')
+        try:
+            with open(test_file, 'w') as f:
+                f.write('test')
+            os.remove(test_file)
+            return True
+        except Exception as e:
+            raise FileOperationError(
+                f"Directory not writable: {directory} ({e})"
+            )
+    except Exception as e:
+        if isinstance(e, FileOperationError):
+            raise
+        raise FileOperationError(f"Failed to validate write permissions: {e}")
+
+
+def validate_path_length(filepath: str, max_length: int = 260) -> bool:
+    """
+    Validate that file path doesn't exceed system limits.
+    
+    On Windows, the default MAX_PATH is 260 characters.
+    On Unix systems, PATH_MAX is typically 4096.
+    
+    Args:
+        filepath: File path to validate
+        max_length: Maximum path length (default: 260 for Windows)
+        
+    Returns:
+        True if path length is acceptable
+        
+    Raises:
+        FileOperationError: If path is too long
+    """
+    try:
+        abs_path = os.path.abspath(filepath)
+        path_length = len(abs_path)
+        
+        if path_length > max_length:
+            raise FileOperationError(
+                f"Path too long: {path_length} characters "
+                f"(max {max_length}): {abs_path}"
+            )
+        
+        return True
+    except Exception as e:
+        if isinstance(e, FileOperationError):
+            raise
+        raise FileOperationError(f"Failed to validate path length: {e}")
+
+
+def validate_pdf(filepath: str) -> bool:
+    """
+    Validate that a file is a valid PDF.
+    
+    Args:
+        filepath: Path to PDF file
+        
+    Returns:
+        True if file is a valid PDF
+        
+    Raises:
+        FileOperationError: If file is not a valid PDF
+    """
+    try:
+        import pypdf
+        
+        if not os.path.exists(filepath):
+            raise FileOperationError(f"PDF file not found: {filepath}")
+        
+        # Try to open the PDF
+        try:
+            with open(filepath, 'rb') as f:
+                reader = pypdf.PdfReader(f)
+                num_pages = len(reader.pages)
+                
+                if num_pages == 0:
+                    raise FileOperationError(f"PDF has no pages: {filepath}")
+                
+            return True
+        except Exception as e:
+            raise FileOperationError(f"Invalid or corrupted PDF: {filepath} ({e})")
+            
+    except ImportError:
+        # If pypdf not available, do basic validation
+        if not os.path.exists(filepath):
+            raise FileOperationError(f"PDF file not found: {filepath}")
+        
+        # Check file signature (PDF files start with %PDF)
+        try:
+            with open(filepath, 'rb') as f:
+                header = f.read(4)
+                if header != b'%PDF':
+                    raise FileOperationError(f"Invalid PDF header: {filepath}")
+            return True
+        except Exception as e:
+            raise FileOperationError(f"Failed to validate PDF: {filepath} ({e})")
+    except Exception as e:
+        if isinstance(e, FileOperationError):
+            raise
+        raise FileOperationError(f"Failed to validate PDF: {e}")
+
+
+def validate_document_size(filepath: str, max_pages: int = 500, max_size_mb: int = 50) -> bool:
+    """
+    Validate document size constraints.
+    
+    Args:
+        filepath: Path to document file
+        max_pages: Maximum number of pages allowed
+        max_size_mb: Maximum file size in megabytes
+        
+    Returns:
+        True if document meets size constraints
+        
+    Raises:
+        FileOperationError: If document exceeds limits
+    """
+    try:
+        # Check file size
+        file_size_mb = get_file_size(filepath) / (1024 * 1024)
+        if file_size_mb > max_size_mb:
+            raise FileOperationError(
+                f"File too large: {file_size_mb:.1f}MB (max {max_size_mb}MB)"
+            )
+        
+        # Check page count for PDFs
+        if filepath.lower().endswith('.pdf'):
+            try:
+                import pypdf
+                with open(filepath, 'rb') as f:
+                    reader = pypdf.PdfReader(f)
+                    num_pages = len(reader.pages)
+                    
+                    if num_pages > max_pages:
+                        raise FileOperationError(
+                            f"Too many pages: {num_pages} (max {max_pages})"
+                        )
+            except ImportError:
+                # If pypdf not available, skip page count check
+                pass
+        
+        return True
+    except Exception as e:
+        if isinstance(e, FileOperationError):
+            raise
+        raise FileOperationError(f"Failed to validate document size: {e}")
+
+
+def validate_file_extension(filepath: str, allowed_extensions: list) -> bool:
+    """
+    Validate file extension against allowed list.
+    
+    Args:
+        filepath: File path to check
+        allowed_extensions: List of allowed extensions (e.g., ['.pdf', '.docx'])
+        
+    Returns:
+        True if extension is allowed
+        
+    Raises:
+        FileOperationError: If extension is not allowed
+    """
+    try:
+        ext = get_extension(filepath)
+        
+        # Normalize extensions
+        allowed_lower = [e.lower() for e in allowed_extensions]
+        
+        if ext not in allowed_lower:
+            raise FileOperationError(
+                f"Unsupported file type: {ext} "
+                f"(expected: {', '.join(allowed_extensions)})"
+            )
+        
+        return True
+    except Exception as e:
+        if isinstance(e, FileOperationError):
+            raise
+        raise FileOperationError(f"Failed to validate file extension: {e}")

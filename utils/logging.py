@@ -151,7 +151,8 @@ class RunLogger:
 def create_run_logger(
     run_id: str,
     run_dir: str,
-    verbose: bool = False
+    verbose: bool = False,
+    quiet: bool = False
 ) -> RunLogger:
     """
     Create a logger for a pipeline run.
@@ -160,12 +161,20 @@ def create_run_logger(
         run_id: Unique run identifier
         run_dir: Run directory (logs will be in run_dir/logs/)
         verbose: If True, set console level to DEBUG
+        quiet: If True, only show ERROR level on console
         
     Returns:
         Configured RunLogger instance
     """
     log_dir = os.path.join(run_dir, 'logs')
-    console_level = logging.DEBUG if verbose else logging.INFO
+    
+    # Determine console log level
+    if quiet:
+        console_level = logging.ERROR
+    elif verbose:
+        console_level = logging.DEBUG
+    else:
+        console_level = logging.INFO
     
     return RunLogger(
         run_id=run_id,

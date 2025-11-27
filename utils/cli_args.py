@@ -38,7 +38,7 @@ Examples:
     parser.add_argument(
         '--input',
         type=str,
-        help='Path to input file (.docx or .pdf)',
+        help='Path to input file (.pdf, .docx, .ppt, or .pptx)',
         metavar='FILE'
     )
     
@@ -91,13 +91,20 @@ Examples:
         metavar='SECONDS'
     )
     
-    # Pipeline mode
+    # Pipeline mode (multi-mode support)
+    parser.add_argument(
+        '--modes',
+        nargs='+',
+        choices=['bnv1', 'qsv1', 'spqv1', 'all'],
+        help='Generation modes (space-separated). Use "all" for all modes. Example: --modes bnv1 qsv1'
+    )
+    
+    # Backward compatibility - single mode (deprecated)
     parser.add_argument(
         '--mode',
         type=str,
         choices=['bnv1', 'qsv1', 'spqv1'],
-        default='bnv1',
-        help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), or spqv1 (Statistically Probable Questions) (default: bnv1)'
+        help='(Deprecated) Use --modes instead. Single mode to generate (default: bnv1)'
     )
     
     # Behavior flags
@@ -115,12 +122,51 @@ Examples:
     )
     
     parser.add_argument(
+        '--quiet',
+        '-q',
+        action='store_true',
+        help='Quiet mode - suppress console output except errors'
+    )
+    
+    parser.add_argument(
+        '--progress',
+        action='store_true',
+        help='Show progress bars for long-running operations'
+    )
+    
+    parser.add_argument(
         '--dry-run',
         action='store_true',
         help='Perform dry run (validate inputs but don\'t execute)'
     )
     
     args = parser.parse_args()
+    
+    # Handle modes backward compatibility
+    if args.mode and not args.modes:
+        # Old style: single --mode flag
+        args.modes = [args.mode]
+    elif not args.modes:
+        # No mode specified, default to all
+        args.modes = ['bnv1', 'qsv1', 'spqv1']
+    elif 'all' in args.modes:
+        # Expand 'all' to all modes
+        args.modes = ['bnv1', 'qsv1', 'spqv1']
+    
+    # Remove duplicates and maintain order
+    seen = set()
+    unique_modes = []
+    for mode in args.modes:
+        if mode not in seen:
+            seen.add(mode)
+            unique_modes.append(mode)
+    args.modes = unique_modes
+    
+    # For backward compatibility, set single mode if only one specified
+    if len(args.modes) == 1:
+        args.mode = args.modes[0]
+    else:
+        args.mode = args.modes[0]  # Default to first mode for legacy code
     
     # Validation
     if not args.resume and not args.input:
@@ -136,16 +182,16 @@ Examples:
 
 
 def parse_convert_args():
-    """Parse arguments for DOCX to PDF conversion script."""
+    """Parse arguments for DOCX/PowerPoint to PDF conversion script."""
     parser = argparse.ArgumentParser(
-        description='Convert DOCX to PDF'
+        description='Convert DOCX or PowerPoint to PDF'
     )
     
     parser.add_argument(
         '--input',
         type=str,
         required=True,
-        help='Input DOCX file path'
+        help='Input file path (.docx, .ppt, .pptx)'
     )
     
     parser.add_argument(
