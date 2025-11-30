@@ -667,3 +667,117 @@ def validate_file_extension(filepath: str, allowed_extensions: list) -> bool:
         if isinstance(e, FileOperationError):
             raise
         raise FileOperationError(f"Failed to validate file extension: {e}")
+
+
+# ============================================================================
+# Firebase Storage Integration Utilities
+# ============================================================================
+
+def create_temp_cache_dir() -> str:
+    """
+    Create a temporary cache directory for Firebase file operations.
+    
+    Returns:
+        Path to temporary cache directory
+        
+    Raises:
+        FileOperationError: If directory cannot be created
+    """
+    try:
+        # Create cache directory in system temp
+        cache_dir = os.path.join(tempfile.gettempdir(), 'pipeline_cache')
+        ensure_directory(cache_dir)
+        return cache_dir
+    except Exception as e:
+        raise FileOperationError(f"Failed to create temp cache directory: {e}")
+
+
+def get_cached_file_path(cloud_path: str, cache_dir: Optional[str] = None) -> str:
+    """
+    Get local cache file path for a Firebase cloud path.
+    
+    Args:
+        cloud_path: Cloud storage path
+        cache_dir: Optional cache directory (uses temp if not provided)
+        
+    Returns:
+        Local cache file path
+    """
+    if cache_dir is None:
+        cache_dir = create_temp_cache_dir()
+    
+    # Convert cloud path to safe local path
+    # Replace / with _ and remove invalid characters
+    safe_name = cloud_path.replace('/', '_').replace('\\', '_')
+    return os.path.join(cache_dir, safe_name)
+
+
+def download_to_cache(
+    firebase_client,
+    cloud_path: str,
+    cache_dir: Optional[str] = None
+) -> str:
+    """
+    Download file from Firebase to local cache.
+    
+    Args:
+        firebase_client: FirebaseStorageClient instance
+        cloud_path: Cloud storage path
+        cache_dir: Optional cache directory
+        
+    Returns:
+        Local cached file path
+        
+    Raises:
+        FileOperationError: If download fails
+    """
+    try:
+        local_path = get_cached_file_path(cloud_path, cache_dir)
+        
+        # Download only if not already cached
+        if not os.path.exists(local_path):
+            firebase_client.download_file(cloud_path, local_path)
+        
+        return local_path
+    except Exception as e:
+        raise FileOperationError(f"Failed to download to cache: {e}")
+
+
+def upload_from_cache(
+    firebase_client,
+    local_path: str,
+    cloud_path: str,
+    make_public: bool = False
+) -> str:
+    """
+    Upload file from local cache to Firebase.
+    
+    Args:
+        firebase_client: FirebaseStorageClient instance
+        local_path: Local file path
+        cloud_path: Destination cloud storage path
+        make_public: Whether to make file publicly accessible
+        
+    Returns:
+        URL to uploaded file
+        
+    Raises:
+        FileOperationError: If upload fails
+    """
+    try:
+        return firebase_client.upload_file(local_path, cloud_path, make_public)
+    except Exception as e:
+        raise FileOperationError(f"Failed to upload from cache: {e}")
+
+
+def cleanup_cache(cache_dir: Optional[str] = None) -> None:
+    """
+    Clean up temporary cache directory.
+    
+    Args:
+        cache_dir: Cache directory to clean (uses temp if not provided)
+    """
+    if cache_dir is None:
+        cache_dir = os.path.join(tempfile.gettempdir(), 'pipeline_cache')
+    
+    safe_remove_dir(cache_dir, missing_ok=True)

@@ -771,6 +771,10 @@ python scripts/run_pipeline.py --input lecture.pdf --modes all --quiet
 
 ## Cloud Storage Integration
 
+**Status:** ✅ IMPLEMENTED (November 28, 2025)
+
+Firebase Storage integration is now fully implemented and operational. The pipeline can store all intermediate and output files directly in Firebase Cloud Storage while maintaining local caching for performance.
+
 ### Firebase Storage Architecture
 
 **Storage Provider:** Firebase Cloud Storage (Google Cloud Storage buckets)
@@ -1002,6 +1006,132 @@ Add to `requirements.txt`:
 # Firebase Admin SDK for cloud storage
 firebase-admin>=6.4.0
 ```
+
+---
+
+### ✅ Firebase Storage Integration - IMPLEMENTATION COMPLETE
+
+**Implementation Date:** November 28, 2025
+
+All Firebase Storage integration components have been successfully implemented. The system now supports optional cloud storage with intelligent local caching and efficient upload strategies.
+
+**Completed Components:**
+
+1. **✅ Firebase Storage Client (`utils/firebase_storage.py`)**
+   - Full CRUD operations for Firebase Cloud Storage
+   - Automatic path management following cloud storage hierarchy
+   - Upload/download with retry logic and error handling
+   - Batch operations for document outputs
+   - Metadata generation and upload
+   - Directory cleanup operations (preprocessing, responses)
+
+2. **✅ File Utilities Enhancement (`utils/file_utils.py`)**
+   - Temporary cache directory management
+   - Cloud path to local cache conversion
+   - Download to cache with existence checking
+   - Upload from cache with public URL generation
+   - Cache cleanup utilities
+
+3. **✅ Metadata Generation Script (`scripts/7_generate_metadata.py`)**
+   - Generates complete metadata.json structure
+   - Extracts statistics from JSON exports
+   - Uploads all pipeline outputs to Firebase
+   - Uploads metadata to document root in Firebase
+   - Mode-specific file tracking (including SPQV1-QB variants)
+
+4. **✅ Pipeline Orchestrator Updates (`scripts/run_pipeline.py`)**
+   - Firebase client initialization with graceful degradation
+   - Document ID, Course ID, Exam ID configuration
+   - New Step 6.5: Generate Metadata & Upload to Firebase
+   - Renamed Step 6 → Step 7 for cleanup
+   - Firebase upload after successful mode completion
+
+5. **✅ Cleanup Script Enhancement (`scripts/6_cleanup.py`)**
+   - Handles new multi-mode directory structure
+   - Cleans preprocessing/chunks/ directory
+   - Cleans mode-specific responses/ directories
+   - Backward compatible with old structure
+   - Preserves output files and metadata
+
+6. **✅ CLI Arguments Enhancement (`utils/cli_args.py`)**
+   - `--enable-firebase`: Enable Firebase Storage
+   - `--course-id`: Course identifier (env: DEFAULT_COURSE_ID)
+   - `--exam-id`: Exam type (env: DEFAULT_EXAM_ID)
+   - `--document-id`: Document identifier (defaults to filename)
+   - Environment variable integration
+
+7. **✅ Environment Configuration (`.env.example`)**
+   - FIREBASE_CREDENTIALS_PATH: Path to service account JSON
+   - FIREBASE_STORAGE_BUCKET: Bucket name
+   - ENABLE_FIREBASE_STORAGE: Global enable/disable flag
+   - DEFAULT_COURSE_ID: Default course identifier
+   - DEFAULT_EXAM_ID: Default exam type
+
+8. **✅ Dependencies (`requirements.txt`)**
+   - Added: `firebase-admin>=6.4.0`
+
+**Usage:**
+
+```bash
+# Enable Firebase Storage via environment variable
+export ENABLE_FIREBASE_STORAGE=true
+export FIREBASE_CREDENTIALS_PATH=./firebase-credentials.json
+export FIREBASE_STORAGE_BUCKET=your-bucket.firebasestorage.app
+export DEFAULT_COURSE_ID=CS101
+export DEFAULT_EXAM_ID=ia1
+
+# Run pipeline with Firebase upload
+python scripts/run_pipeline.py \
+  --input lecture.pdf \
+  --modes all \
+  --enable-firebase \
+  --course-id CS101 \
+  --exam-id ia1 \
+  --document-id lecture-unit-1
+
+# Or use local storage only (default)
+python scripts/run_pipeline.py \
+  --input lecture.pdf \
+  --modes all
+```
+
+**Key Features:**
+
+✅ **Optional Integration:** Firebase can be enabled/disabled per run or globally  
+✅ **Graceful Degradation:** Pipeline works without Firebase installed  
+✅ **Local Caching:** Files processed locally for speed  
+✅ **Batch Upload:** All outputs uploaded after successful completion  
+✅ **Metadata Generation:** Automatic metadata.json with statistics  
+✅ **Cloud Path Management:** Automatic hierarchical organization  
+✅ **Backward Compatible:** Works with existing local-only workflows  
+
+**Storage Efficiency:**
+
+- **Intermediate files:** Stored locally only (deleted after success)
+- **Final outputs:** Uploaded to Firebase (MD, PDF, JSON per mode)
+- **Original files:** Uploaded to `original/` directory
+- **Logs:** Uploaded to `logs/` directory
+- **Metadata:** Generated and uploaded as `metadata.json`
+- **No redundant uploads:** Intelligent cleanup after upload
+
+**Next Steps:**
+
+1. ✅ **Setup Firebase Project:**
+   - Create Firebase project at console.firebase.google.com
+   - Enable Cloud Storage
+   - Download service account credentials JSON
+   - Set bucket rules for read/write access
+
+2. ✅ **Configure Credentials:**
+   - Place service account JSON in project root
+   - Update `.env` with correct paths and bucket name
+   - Set `ENABLE_FIREBASE_STORAGE=true`
+
+3. ✅ **Test Integration:**
+   - Run pipeline with `--enable-firebase` flag
+   - Verify files appear in Firebase Console
+   - Check metadata.json structure
+   - Validate URL generation and access
 
 ---
 

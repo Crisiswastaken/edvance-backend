@@ -42,6 +42,15 @@ from utils.file_utils import (
     save_json
 )
 
+# Firebase Storage integration (optional)
+try:
+    from utils.firebase_storage import FirebaseStorageClient, FirebaseStorageError
+    FIREBASE_AVAILABLE = True
+except ImportError:
+    FIREBASE_AVAILABLE = False
+    FirebaseStorageClient = None
+    FirebaseStorageError = Exception
+
 
 class PipelineError(Exception):
     """Custom exception for pipeline errors."""
@@ -107,6 +116,31 @@ class Pipeline:
             verbose=args.verbose,
             quiet=getattr(args, 'quiet', False)
         )
+        
+        # Firebase Storage integration
+        self.firebase_enabled = args.enable_firebase
+        self.firebase_client = None
+        self.course_id = args.course_id
+        self.exam_id = args.exam_id
+        self.document_id = args.document_id  # Will be set from filename if None
+        
+        if self.firebase_enabled:
+            if not FIREBASE_AVAILABLE:
+                self.logger.warning(
+                    "Firebase Storage requested but firebase-admin not installed. "
+                    "Install with: pip install firebase-admin"
+                )
+                self.firebase_enabled = False
+            else:
+                try:
+                    self.firebase_client = FirebaseStorageClient()
+                    self.logger.info("✓ Firebase Storage initialized successfully")
+                except FirebaseStorageError as e:
+                    self.logger.error(f"Failed to initialize Firebase Storage: {e}")
+                    self.logger.warning("Continuing without Firebase integration")
+                    self.firebase_enabled = False
+        else:
+            self.logger.info("Firebase Storage disabled - using local storage only")
         
         # State tracking
         self.state_file = os.path.join(self.run_dir, 'pipeline_state.json')
@@ -807,9 +841,50 @@ class Pipeline:
         
         return mode_result
     
-    def step_6_cleanup(self, success: bool) -> bool:
-        """Step 6: Clean up intermediate files."""
-        self.logger.log_step("Step 6: Cleanup", "START")
+    def step_6_5_generate_metadata(self, succeeded_modes: List[str]) -> bool:
+        """Step 6.5: Generate metadata and upload to Firebase (optional)."""
+        self.logger.log_step("Step 6.5: Generate Metadata", "START")
+        
+        try:
+            # Set document_id from base_name if not provided
+            if not self.document_id:
+                self.document_id = self.base_name
+            
+            # Get original filename
+            original_filename = os.path.basename(self.args.input) if self.args.input else 'unknown'
+            
+            cmd_args = [
+                '--run-dir', self.run_dir,
+                '--document-id', self.document_id,
+                '--course-id', self.course_id,
+                '--exam-id', self.exam_id,
+                '--original-filename', original_filename,
+                '--modes'
+            ] + succeeded_modes
+            
+            if self.firebase_enabled:
+                cmd_args.append('--enable-firebase')
+            
+            if self.args.verbose:
+                cmd_args.append('--verbose')
+            
+            if not self._run_script('7_generate_metadata.py', cmd_args):
+                self.logger.warning("Metadata generation failed, but continuing")
+                return False
+            
+            self._update_state('generate_metadata', 'SUCCESS')
+            self.logger.log_step("Step 6.5: Generate Metadata", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('generate_metadata', 'FAILED', error=str(e))
+            self.logger.log_step("Step 6.5: Generate Metadata", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
+    def step_7_cleanup(self, success: bool) -> bool:
+        """Step 7: Clean up intermediate files."""
+        self.logger.log_step("Step 7: Cleanup", "START")
         
         try:
             cmd_args = [
@@ -828,12 +903,12 @@ class Pipeline:
             
             self._update_state('cleanup', 'SUCCESS')
             
-            self.logger.log_step("Step 6: Cleanup", "SUCCESS")
+            self.logger.log_step("Step 7: Cleanup", "SUCCESS")
             return True
             
         except Exception as e:
             self._update_state('cleanup', 'FAILED', error=str(e))
-            self.logger.log_step("Step 6: Cleanup", "FAILED")
+            self.logger.log_step("Step 7: Cleanup", "FAILED")
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
@@ -919,8 +994,12 @@ class Pipeline:
             
             pipeline_success = overall_success or partial_success
             
-            # Step 6: Cleanup
-            self.step_6_cleanup(success=overall_success)
+            # Step 6.5: Generate metadata and upload to Firebase (if succeeded)
+            if pipeline_success and succeeded:
+                self.step_6_5_generate_metadata(succeeded)
+            
+            # Step 7: Cleanup
+            self.step_7_cleanup(success=overall_success)
             
             # ================================================================
             # SUMMARY
@@ -936,7 +1015,7 @@ class Pipeline:
         finally:
             # Always attempt cleanup (will keep files if failed)
             if not pipeline_success:
-                self.step_6_cleanup(success=False)
+                self.step_7_cleanup(success=False)
     
     def _print_summary(self, mode_results: Dict[str, Dict], succeeded: List[str], failed: List[str]) -> None:
         """Print pipeline execution summary."""

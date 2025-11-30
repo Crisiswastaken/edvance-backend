@@ -34,3 +34,6 @@ weasyprint>=60.0
 
 # Optional: for better console output
 rich>=13.7.0
+
+# Firebase Cloud Storage
+firebase-admin>=6.4.0

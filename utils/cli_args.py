@@ -140,6 +140,31 @@ Examples:
         help='Perform dry run (validate inputs but don\'t execute)'
     )
     
+    # Firebase Storage options
+    parser.add_argument(
+        '--enable-firebase',
+        action='store_true',
+        help='Enable Firebase Storage for file uploads (reads from env: ENABLE_FIREBASE_STORAGE)'
+    )
+    
+    parser.add_argument(
+        '--course-id',
+        type=str,
+        help='Course identifier for Firebase path (reads from env: DEFAULT_COURSE_ID if not set)'
+    )
+    
+    parser.add_argument(
+        '--exam-id',
+        type=str,
+        help='Exam type for Firebase path: ia1, ia2, see (reads from env: DEFAULT_EXAM_ID if not set)'
+    )
+    
+    parser.add_argument(
+        '--document-id',
+        type=str,
+        help='Document identifier for Firebase (defaults to input filename without extension)'
+    )
+    
     args = parser.parse_args()
     
     # Handle modes backward compatibility
@@ -167,6 +192,18 @@ Examples:
         args.mode = args.modes[0]
     else:
         args.mode = args.modes[0]  # Default to first mode for legacy code
+    
+    # Handle Firebase configuration from environment if not provided
+    if not args.enable_firebase:
+        # Check environment variable
+        enable_env = os.getenv('ENABLE_FIREBASE_STORAGE', 'false').lower()
+        args.enable_firebase = enable_env in ('true', '1', 'yes')
+    
+    if not args.course_id:
+        args.course_id = os.getenv('DEFAULT_COURSE_ID', 'default_course')
+    
+    if not args.exam_id:
+        args.exam_id = os.getenv('DEFAULT_EXAM_ID', 'general')
     
     # Validation
     if not args.resume and not args.input:
@@ -384,6 +421,70 @@ def parse_plan_chunks_args():
         type=int,
         default=10,
         help='Pages per chunk for fallback heuristic (default: 10)'
+    )
+    
+    return parser.parse_args()
+
+
+def parse_metadata_args():
+    """Parse arguments for metadata generation and Firebase upload script."""
+    parser = argparse.ArgumentParser(
+        description='Generate and upload metadata.json for pipeline run'
+    )
+    
+    parser.add_argument(
+        '--run-dir',
+        type=str,
+        required=True,
+        help='Pipeline run directory'
+    )
+    
+    parser.add_argument(
+        '--document-id',
+        type=str,
+        required=True,
+        help='Document identifier'
+    )
+    
+    parser.add_argument(
+        '--course-id',
+        type=str,
+        required=True,
+        help='Course identifier'
+    )
+    
+    parser.add_argument(
+        '--exam-id',
+        type=str,
+        required=True,
+        help='Exam type (ia1, ia2, see)'
+    )
+    
+    parser.add_argument(
+        '--original-filename',
+        type=str,
+        required=True,
+        help='Original file name'
+    )
+    
+    parser.add_argument(
+        '--modes',
+        nargs='+',
+        required=True,
+        help='List of modes that were generated (bnv1, qsv1, spqv1)'
+    )
+    
+    parser.add_argument(
+        '--enable-firebase',
+        action='store_true',
+        help='Enable Firebase Storage upload'
+    )
+    
+    parser.add_argument(
+        '--verbose',
+        '-v',
+        action='store_true',
+        help='Enable verbose logging'
     )
     
     return parser.parse_args()

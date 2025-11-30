@@ -57,75 +57,113 @@ def cleanup_intermediate_files(
     try:
         removed_count = 0
         
-        # Clean up chunks directory
-        chunks_dir = os.path.join(run_dir, 'chunks')
-        if os.path.exists(chunks_dir):
-            # List files before removal
-            chunk_files = list_files(chunks_dir, '*.pdf')
-            manifest_files = list_files(chunks_dir, '*.json')
+        # Clean up NEW multi-mode structure: preprocessing/chunks/
+        preprocessing_dir = os.path.join(run_dir, 'preprocessing')
+        if os.path.exists(preprocessing_dir):
+            chunks_dir = os.path.join(preprocessing_dir, 'chunks')
+            if os.path.exists(chunks_dir):
+                # List files before removal
+                chunk_files = list_files(chunks_dir, '*.pdf')
+                manifest_files = list_files(chunks_dir, '*.json')
+                
+                logging.info(f"Removing {len(chunk_files)} chunk PDF files...")
+                for filepath in chunk_files:
+                    if safe_remove(filepath):
+                        removed_count += 1
+                        logging.debug(f"Removed: {os.path.basename(filepath)}")
+                
+                logging.info(f"Removing {len(manifest_files)} manifest files...")
+                for filepath in manifest_files:
+                    if safe_remove(filepath):
+                        removed_count += 1
+                        logging.debug(f"Removed: {os.path.basename(filepath)}")
+                
+                # Remove empty chunks directory
+                if not list_files(chunks_dir, '*'):
+                    safe_remove_dir(chunks_dir)
+                    logging.debug(f"Removed empty directory: preprocessing/chunks/")
             
-            logging.info(f"Removing {len(chunk_files)} chunk PDF files...")
-            for filepath in chunk_files:
-                if safe_remove(filepath):
-                    removed_count += 1
-                    logging.debug(f"Removed: {os.path.basename(filepath)}")
+            # Remove entire preprocessing directory if empty
+            if not list_files(preprocessing_dir, '*'):
+                safe_remove_dir(preprocessing_dir)
+                logging.debug(f"Removed empty directory: preprocessing/")
+        
+        # Clean up OLD structure: chunks/ directory (backward compatibility)
+        old_chunks_dir = os.path.join(run_dir, 'chunks')
+        if os.path.exists(old_chunks_dir):
+            chunk_files = list_files(old_chunks_dir, '*.pdf')
+            manifest_files = list_files(old_chunks_dir, '*.json')
             
-            logging.info(f"Removing {len(manifest_files)} manifest files...")
-            for filepath in manifest_files:
-                if safe_remove(filepath):
-                    removed_count += 1
-                    logging.debug(f"Removed: {os.path.basename(filepath)}")
+            if chunk_files or manifest_files:
+                logging.info(f"Cleaning up old structure chunks directory...")
+                for filepath in chunk_files + manifest_files:
+                    if safe_remove(filepath):
+                        removed_count += 1
+                        logging.debug(f"Removed: {os.path.basename(filepath)}")
             
-            # Remove empty directory
-            if not list_files(chunks_dir, '*'):
-                safe_remove_dir(chunks_dir)
+            if not list_files(old_chunks_dir, '*'):
+                safe_remove_dir(old_chunks_dir)
                 logging.debug(f"Removed empty directory: chunks/")
         
-        # Clean up responses directories (all modes)
-        response_dirs = [
-            'responses',  # Legacy directory
-            'responses_bnv1',
-            'responses_qsv1',
-            'responses_spqv1'
-        ]
-        
-        for dir_name in response_dirs:
-            responses_dir = os.path.join(run_dir, dir_name)
-            if not os.path.exists(responses_dir):
+        # Clean up NEW multi-mode responses directories: <mode>/responses/
+        for mode in ['bnv1', 'qsv1', 'spqv1']:
+            mode_responses_dir = os.path.join(run_dir, mode, 'responses')
+            if not os.path.exists(mode_responses_dir):
                 continue
             
             # List files before removal
-            response_md_files = list_files(responses_dir, '*.md')
-            response_json_files = list_files(responses_dir, '*.json')
+            response_md_files = list_files(mode_responses_dir, '*.md')
+            response_json_files = list_files(mode_responses_dir, '*.json')
             
-            # Remove markdown response files
             if response_md_files:
-                logging.info(f"Removing {len(response_md_files)} response markdown files from {dir_name}/...")
+                logging.info(f"Removing {len(response_md_files)} response files from {mode}/responses/...")
                 for filepath in response_md_files:
                     if safe_remove(filepath):
                         removed_count += 1
                         logging.debug(f"Removed: {os.path.basename(filepath)}")
             
-            # Remove JSON response files (SPQV1 intermediate files)
             if response_json_files:
-                logging.info(f"Removing {len(response_json_files)} response JSON files from {dir_name}/...")
+                logging.info(f"Removing {len(response_json_files)} response JSON files from {mode}/responses/...")
                 for filepath in response_json_files:
-                    # Keep final output files, only remove intermediate files
                     basename = os.path.basename(filepath)
-                    # Remove chunk responses (e.g., doc-r1.json, doc-r2.json)
-                    # and intermediate files (doc-combined-aux.json, doc-questions.json)
+                    # Remove chunk responses and intermediate files
                     if '-r' in basename or 'combined-aux' in basename or 'questions.json' in basename:
                         if safe_remove(filepath):
                             removed_count += 1
                             logging.debug(f"Removed: {basename}")
             
-            # Remove empty directory
+            # Remove empty responses directory
+            if not list_files(mode_responses_dir, '*'):
+                safe_remove_dir(mode_responses_dir)
+                logging.debug(f"Removed empty directory: {mode}/responses/")
+        
+        # Clean up OLD structure: responses_* directories (backward compatibility)
+        old_response_dirs = [
+            'responses',
+            'responses_bnv1',
+            'responses_qsv1',
+            'responses_spqv1'
+        ]
+        
+        for dir_name in old_response_dirs:
+            responses_dir = os.path.join(run_dir, dir_name)
+            if not os.path.exists(responses_dir):
+                continue
+            
+            response_files = list_files(responses_dir, '*')
+            if response_files:
+                logging.info(f"Cleaning up old structure {dir_name}/ directory...")
+                for filepath in response_files:
+                    if safe_remove(filepath):
+                        removed_count += 1
+                        logging.debug(f"Removed: {os.path.basename(filepath)}")
+            
             if not list_files(responses_dir, '*'):
                 safe_remove_dir(responses_dir)
                 logging.debug(f"Removed empty directory: {dir_name}/")
         
         logging.info(f"Cleanup complete: {removed_count} files removed")
-        logging.info("Kept: input/, output/, logs/")
+        logging.info("Kept: input/, <mode>/output/, logs/, metadata.json")
         
         return True
         
