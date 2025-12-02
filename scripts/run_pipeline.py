@@ -41,6 +41,7 @@ from utils.file_utils import (
     load_json,
     save_json
 )
+from utils.storage_handler import create_storage_handler_from_args, PipelineStorageHandler
 
 
 class PipelineError(Exception):
@@ -107,6 +108,18 @@ class Pipeline:
             verbose=args.verbose,
             quiet=getattr(args, 'quiet', False)
         )
+        
+        # Initialize storage handler (Firebase or local)
+        self.storage = create_storage_handler_from_args(args, local_base_dir=self.run_dir)
+        
+        if args.use_firebase:
+            self.logger.info("=" * 80)
+            self.logger.info("Firebase Storage Mode ENABLED")
+            self.logger.info(f"  Course ID: {args.firebase_course_id}")
+            self.logger.info(f"  Exam ID: {args.firebase_exam_id}")
+            self.logger.info(f"  Document ID: {args.firebase_document_id}")
+            self.logger.info("  All files will be stored in Firebase Storage")
+            self.logger.info("=" * 80)
         
         # State tracking
         self.state_file = os.path.join(self.run_dir, 'pipeline_state.json')
@@ -185,7 +198,17 @@ class Pipeline:
             script_name
         )
         
-        cmd = [sys.executable, script_path] + args_list
+        # Add Firebase flags to script arguments if enabled
+        firebase_args = []
+        if self.args.use_firebase:
+            firebase_args = [
+                '--use-firebase',
+                '--firebase-course-id', self.args.firebase_course_id,
+                '--firebase-exam-id', self.args.firebase_exam_id,
+                '--firebase-document-id', self.args.firebase_document_id
+            ]
+        
+        cmd = [sys.executable, script_path] + args_list + firebase_args
         
         # Log sanitized command (with sensitive data masked)
         sanitized_cmd = self._sanitize_command_for_logging(cmd)

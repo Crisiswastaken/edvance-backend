@@ -17,6 +17,7 @@ from utils.cli_args import parse_plan_chunks_args
 from utils.logging import setup_basic_logging
 from utils.file_utils import atomic_write_text, save_json
 from utils.gemini_client import GeminiClient
+from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 try:
@@ -301,17 +302,47 @@ def main():
     
     args = parse_plan_chunks_args()
     
-    # Get API key from environment variable
-    api_key = os.getenv('GEMINI_API_KEY')
+    # Initialize storage handler
+    storage = create_storage_handler_from_args(args)
+    path_builder = storage.get_path_builder() if storage.use_firebase else None
     
-    success = plan_semantic_chunks(
-        args.input,
-        args.output,
-        api_key,
-        args.fallback_pages
-    )
+    # Get input PDF (download from Firebase if needed)
+    input_path = args.input
+    temp_input = None
+    if storage.use_firebase:
+        pdf_filename = os.path.basename(args.input)
+        remote_pdf = path_builder.converted_pdf(pdf_filename)
+        temp_input = storage.get_file_for_processing(remote_pdf, args.input, "Input PDF")
+        input_path = temp_input
+        logging.info(f"Downloaded input PDF from Firebase: {remote_pdf}")
     
-    sys.exit(0 if success else 1)
+    try:
+        # Get API key from environment variable
+        api_key = os.getenv('GEMINI_API_KEY')
+        
+        # Plan chunks (local processing with Gemini API)
+        success = plan_semantic_chunks(
+            input_path,
+            args.output,
+            api_key,
+            args.fallback_pages
+        )
+        
+        # Upload chunk plan to Firebase if enabled
+        if success and storage.use_firebase:
+            try:
+                remote_plan = path_builder.chunk_plan_file()
+                storage.save_processed_file(args.output, remote_plan, "Chunk plan", cleanup_local=False)
+                logging.info(f"Uploaded chunk plan to Firebase: {remote_plan}")
+            except Exception as e:
+                logging.error(f"Failed to upload chunk plan to Firebase: {e}", exc_info=True)
+                sys.exit(1)
+        
+        sys.exit(0 if success else 1)
+    finally:
+        # Cleanup temp input file
+        if temp_input and os.path.exists(temp_input):
+            os.remove(temp_input)
 
 
 if __name__ == '__main__':

@@ -34,3 +34,7 @@ weasyprint>=60.0
 
 # Optional: for better console output
 rich>=13.7.0
+
+# Firebase Storage for remote file operations
+firebase-admin>=6.4.0
+google-cloud-storage>=2.14.0

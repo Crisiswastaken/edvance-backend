@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 from utils.cli_args import parse_combine_args
 from utils.logging import setup_basic_logging
 from utils.file_utils import atomic_write_text, list_files, clean_markdown
+from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -98,8 +99,14 @@ def combine_markdown_files(
     logging.info(f"Output: {output_path}")
     
     # Find all response markdown files
-    pattern = f"{base_name}-r*.md"
+    # Try Firebase naming first (response_001.md, response_002.md, etc.)
+    pattern = "response_*.md"
     response_files = list_files(input_dir, pattern)
+    
+    # Fall back to local naming if no Firebase files found
+    if not response_files:
+        pattern = f"{base_name}-r*.md"
+        response_files = list_files(input_dir, pattern)
     
     if not response_files:
         logging.error(f"No response files found matching pattern: {pattern}")
@@ -200,13 +207,75 @@ def main():
     
     args = parse_combine_args()
     
-    success = combine_markdown_files(
-        args.input_dir,
-        args.output,
-        args.base_name
-    )
+    # Initialize storage handler
+    storage = create_storage_handler_from_args(args)
+    path_builder = storage.get_path_builder() if storage.use_firebase else None
     
-    sys.exit(0 if success else 1)
+    # Download all response files from Firebase if needed
+    input_dir = args.input_dir
+    temp_dir = None
+    if storage.use_firebase:
+        import tempfile
+        temp_dir = tempfile.mkdtemp()
+        
+        # Extract mode from input_dir path (e.g., "responses_bnv1" -> "bnv1")
+        mode = 'bnv1'  # Default
+        if 'qsv1' in args.input_dir:
+            mode = 'qsv1'
+        elif 'spqv1' in args.input_dir:
+            mode = 'spqv1'
+        
+        # List all response files in Firebase
+        responses_prefix = path_builder.responses_prefix(mode)
+        remote_files = storage.firebase_adapter.list_files(responses_prefix)
+        
+        logging.info(f"Downloading {len(remote_files)} response files from Firebase...")
+        
+        # Download each response file
+        for remote_file in remote_files:
+            if remote_file.endswith('.md'):
+                local_file = os.path.join(temp_dir, os.path.basename(remote_file))
+                content = storage.firebase_adapter.download_text(remote_file)
+                with open(local_file, 'w', encoding='utf-8') as f:
+                    f.write(content)
+                logging.debug(f"Downloaded: {os.path.basename(remote_file)}")
+        
+        input_dir = temp_dir
+        logging.info(f"All responses downloaded to temp directory: {temp_dir}")
+    
+    try:
+        # Combine markdown files (local processing)
+        success = combine_markdown_files(
+            input_dir,
+            args.output,
+            args.base_name
+        )
+        
+        # Upload combined markdown to Firebase if enabled
+        if success and storage.use_firebase:
+            try:
+                # Determine output filename and mode
+                output_filename = os.path.basename(args.output)
+                # Extract mode from filename (e.g., "doc-bnv1.md" -> "bnv1")
+                mode = 'bnv1'  # Default
+                if 'qsv1' in output_filename:
+                    mode = 'qsv1'
+                elif 'spqv1' in output_filename:
+                    mode = 'spqv1'
+                
+                remote_output = path_builder.output_file(mode, output_filename)
+                storage.save_processed_file(args.output, remote_output, "Combined markdown", cleanup_local=False)
+                logging.info(f"Uploaded combined markdown to Firebase: {remote_output}")
+            except Exception as e:
+                logging.error(f"Failed to upload combined markdown to Firebase: {e}", exc_info=True)
+                sys.exit(1)
+        
+        sys.exit(0 if success else 1)
+    finally:
+        # Cleanup temp directory
+        if temp_dir and os.path.exists(temp_dir):
+            import shutil
+            shutil.rmtree(temp_dir)
 
 
 if __name__ == '__main__':

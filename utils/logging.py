@@ -137,7 +137,7 @@ class RunLogger:
             filepath: File path
             success: Whether operation succeeded
         """
-        status = "✓" if success else "✗"
+        status = "[OK]" if success else "[FAIL]"
         self.debug(f"{status} {operation}: {filepath}")
     
     def close(self) -> None:

@@ -16,6 +16,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from utils.cli_args import parse_convert_args
 from utils.logging import setup_basic_logging
+from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -306,7 +307,29 @@ def main():
     
     args = parse_convert_args()
     
+    # Initialize storage handler
+    storage = create_storage_handler_from_args(args)
+    path_builder = storage.get_path_builder() if storage.use_firebase else None
+    
+    # Convert to PDF (always local processing)
     success = convert_to_pdf(args.input, args.output)
+    
+    if success and storage.use_firebase:
+        try:
+            # Upload original file
+            original_filename = os.path.basename(args.input)
+            remote_original = path_builder.original_file(original_filename)
+            storage.save_processed_file(args.input, remote_original, "Original file", cleanup_local=False)
+            logging.info(f"Uploaded original file to Firebase: {remote_original}")
+            
+            # Upload converted PDF
+            pdf_filename = os.path.basename(args.output)
+            remote_pdf = path_builder.converted_pdf(pdf_filename)
+            storage.save_processed_file(args.output, remote_pdf, "Converted PDF", cleanup_local=False)
+            logging.info(f"Uploaded converted PDF to Firebase: {remote_pdf}")
+        except Exception as e:
+            logging.error(f"Failed to upload files to Firebase: {e}", exc_info=True)
+            sys.exit(1)
     
     sys.exit(0 if success else 1)
 
