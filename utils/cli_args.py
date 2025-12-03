@@ -8,38 +8,6 @@ import os
 from typing import Optional
 
 
-def add_firebase_arguments(parser: argparse.ArgumentParser) -> None:
-    """
-    Add Firebase Storage arguments to an argument parser.
-    
-    Args:
-        parser: ArgumentParser instance to add Firebase arguments to
-    """
-    parser.add_argument(
-        '--use-firebase',
-        action='store_true',
-        help='Use Firebase Storage for all file operations'
-    )
-    
-    parser.add_argument(
-        '--firebase-course-id',
-        type=str,
-        help='Firebase course ID'
-    )
-    
-    parser.add_argument(
-        '--firebase-exam-id',
-        type=str,
-        help='Firebase exam ID'
-    )
-    
-    parser.add_argument(
-        '--firebase-document-id',
-        type=str,
-        help='Firebase document ID'
-    )
-
-
 def parse_pipeline_args():
     """
     Parse command-line arguments for the main pipeline orchestrator.
@@ -172,31 +140,6 @@ Examples:
         help='Perform dry run (validate inputs but don\'t execute)'
     )
     
-    # Firebase Storage options
-    parser.add_argument(
-        '--use-firebase',
-        action='store_true',
-        help='Use Firebase Storage for all file operations (requires Firebase configuration)'
-    )
-    
-    parser.add_argument(
-        '--firebase-course-id',
-        type=str,
-        help='Firebase course ID (overrides env variable)'
-    )
-    
-    parser.add_argument(
-        '--firebase-exam-id',
-        type=str,
-        help='Firebase exam ID (overrides env variable)'
-    )
-    
-    parser.add_argument(
-        '--firebase-document-id',
-        type=str,
-        help='Firebase document ID (overrides env variable)'
-    )
-    
     args = parser.parse_args()
     
     # Handle modes backward compatibility
@@ -235,25 +178,6 @@ Examples:
     if args.chunk_pages < 1:
         parser.error('--chunk-pages must be at least 1')
     
-    # Firebase validation - check if enabled via env or flag
-    use_firebase_env = os.getenv('USE_FIREBASE_STORAGE', 'false').lower() == 'true'
-    if args.use_firebase or use_firebase_env:
-        args.use_firebase = True
-        
-        # Get Firebase config from env or CLI args
-        args.firebase_course_id = args.firebase_course_id or os.getenv('FIREBASE_COURSE_ID')
-        args.firebase_exam_id = args.firebase_exam_id or os.getenv('FIREBASE_EXAM_ID')
-        args.firebase_document_id = args.firebase_document_id or os.getenv('FIREBASE_DOCUMENT_ID')
-        
-        if not args.firebase_course_id:
-            parser.error('Firebase course ID required when using Firebase Storage (--firebase-course-id or FIREBASE_COURSE_ID env)')
-        if not args.firebase_exam_id:
-            parser.error('Firebase exam ID required when using Firebase Storage (--firebase-exam-id or FIREBASE_EXAM_ID env)')
-        if not args.firebase_document_id:
-            parser.error('Firebase document ID required when using Firebase Storage (--firebase-document-id or FIREBASE_DOCUMENT_ID env)')
-    else:
-        args.use_firebase = False
-    
     return args
 
 
@@ -276,8 +200,6 @@ def parse_convert_args():
         required=True,
         help='Output PDF file path'
     )
-    
-    add_firebase_arguments(parser)
     
     return parser.parse_args()
 
@@ -314,8 +236,6 @@ def parse_chunk_args():
         type=str,
         help='Path to JSON file with semantic chunk boundaries'
     )
-    
-    add_firebase_arguments(parser)
     
     return parser.parse_args()
 
@@ -355,8 +275,6 @@ def parse_generate_args():
         help='Generation mode: bnv1 (Better Notes), qsv1 (Quick Summaries), or spqv1 (Statistically Probable Questions) (default: bnv1)'
     )
     
-    add_firebase_arguments(parser)
-    
     return parser.parse_args()
 
 
@@ -387,8 +305,6 @@ def parse_combine_args():
         help='Base name for finding response files (e.g., "main")'
     )
     
-    add_firebase_arguments(parser)
-    
     return parser.parse_args()
 
 
@@ -411,8 +327,6 @@ def parse_md_to_pdf_args():
         required=True,
         help='Output PDF file path'
     )
-    
-    add_firebase_arguments(parser)
     
     return parser.parse_args()
 
@@ -441,8 +355,6 @@ def parse_cleanup_args():
         action='store_true',
         help='Keep intermediate files even on success'
     )
-    
-    add_firebase_arguments(parser)
     
     return parser.parse_args()
 
@@ -473,7 +385,5 @@ def parse_plan_chunks_args():
         default=10,
         help='Pages per chunk for fallback heuristic (default: 10)'
     )
-    
-    add_firebase_arguments(parser)
     
     return parser.parse_args()

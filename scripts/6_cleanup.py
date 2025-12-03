@@ -15,7 +15,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 from utils.cli_args import parse_cleanup_args
 from utils.logging import setup_basic_logging
 from utils.file_utils import list_files, safe_remove, safe_remove_dir
-from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -141,50 +140,11 @@ def main():
     
     args = parse_cleanup_args()
     
-    # Clean up local files
     success = cleanup_intermediate_files(
         args.run_dir,
         args.success,
         args.keep_intermediate
     )
-    
-    # Clean up Firebase files if enabled
-    if success:
-        storage = create_storage_handler_from_args(args)
-        path_builder = storage.get_path_builder() if storage.use_firebase else None
-        
-        if storage.use_firebase and args.success and not args.keep_intermediate:
-            logging.info("Cleaning up Firebase intermediate files...")
-            
-            try:
-                removed_count = 0
-                
-                # Delete all chunks
-                chunks_prefix = path_builder.chunks_prefix()
-                chunk_files = storage.firebase_adapter.list_files(chunks_prefix)
-                logging.info(f"Deleting {len(chunk_files)} chunks from Firebase...")
-                for chunk_file in chunk_files:
-                    storage.firebase_adapter.delete(chunk_file)
-                    removed_count += 1
-                    logging.debug(f"Deleted: {chunk_file}")
-                
-                # Delete responses for all modes
-                for mode in ['bnv1', 'qsv1', 'spqv1']:
-                    responses_prefix = path_builder.responses_prefix(mode)
-                    response_files = storage.firebase_adapter.list_files(responses_prefix)
-                    if response_files:
-                        logging.info(f"Deleting {len(response_files)} {mode.upper()} responses from Firebase...")
-                        for response_file in response_files:
-                            storage.firebase_adapter.delete(response_file)
-                            removed_count += 1
-                            logging.debug(f"Deleted: {response_file}")
-                
-                logging.info(f"Firebase cleanup complete: {removed_count} files deleted")
-                logging.info("Kept: original/, input/, output/, logs/, metadata.json")
-                
-            except Exception as e:
-                logging.error(f"Firebase cleanup failed: {e}", exc_info=True)
-                # Don't fail the entire cleanup if Firebase cleanup fails
     
     sys.exit(0 if success else 1)
 

@@ -18,7 +18,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from utils.logging import setup_basic_logging
 from utils.file_utils import atomic_write_text, load_json
-from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -70,31 +69,6 @@ def parse_export_json_args():
         type=str,
         default='gemini-2.0-flash-001',
         help='Model used for generation (default: gemini-2.0-flash-001)'
-    )
-    
-    # Firebase arguments
-    parser.add_argument(
-        '--use-firebase',
-        action='store_true',
-        help='Use Firebase Storage for file operations'
-    )
-    
-    parser.add_argument(
-        '--firebase-course-id',
-        type=str,
-        help='Firebase course identifier (required with --use-firebase)'
-    )
-    
-    parser.add_argument(
-        '--firebase-exam-id',
-        type=str,
-        help='Firebase exam identifier (required with --use-firebase)'
-    )
-    
-    parser.add_argument(
-        '--firebase-document-id',
-        type=str,
-        help='Firebase document identifier (required with --use-firebase)'
     )
     
     return parser.parse_args()
@@ -317,64 +291,22 @@ def main():
     
     args = parse_export_json_args()
     
-    # Initialize storage handler
-    storage = create_storage_handler_from_args(args)
-    path_builder = storage.get_path_builder() if storage.use_firebase else None
+    # Validate input file exists
+    if not os.path.exists(args.input):
+        logging.error(f"Input file not found: {args.input}")
+        sys.exit(1)
     
-    # Get input markdown (download from Firebase if needed)
-    input_path = args.input
-    temp_input = None
-    temp_manifest = None
+    # Export to JSON
+    success = export_to_json(
+        markdown_path=args.input,
+        output_path=args.output,
+        mode=args.mode,
+        base_name=args.base_name,
+        manifest_path=args.manifest,
+        model=args.model
+    )
     
-    if storage.use_firebase:
-        # Download markdown from Firebase
-        input_filename = os.path.basename(args.input)
-        remote_md = path_builder.output_file(args.mode, input_filename)
-        temp_input = storage.get_file_for_processing(remote_md, args.input, "Combined markdown")
-        input_path = temp_input
-        logging.info(f"Downloaded markdown from Firebase: {remote_md}")
-        
-        # Download manifest from Firebase if specified
-        if args.manifest:
-            remote_manifest = path_builder.chunk_manifest()
-            temp_manifest = storage.get_file_for_processing(remote_manifest, args.manifest, "Chunk manifest")
-            args.manifest = temp_manifest
-            logging.info(f"Downloaded manifest from Firebase: {remote_manifest}")
-    else:
-        # Validate input file exists locally
-        if not os.path.exists(args.input):
-            logging.error(f"Input file not found: {args.input}")
-            sys.exit(1)
-    
-    try:
-        # Export to JSON (local processing)
-        success = export_to_json(
-            markdown_path=input_path,
-            output_path=args.output,
-            mode=args.mode,
-            base_name=args.base_name,
-            manifest_path=args.manifest,
-            model=args.model
-        )
-        
-        # Upload JSON to Firebase if enabled and export was successful
-        if success and storage.use_firebase:
-            try:
-                output_filename = os.path.basename(args.output)
-                remote_json = path_builder.output_file(args.mode, output_filename)
-                storage.save_processed_file(args.output, remote_json, "JSON export", cleanup_local=False)
-                logging.info(f"Uploaded JSON to Firebase: {remote_json}")
-            except Exception as e:
-                logging.error(f"Failed to upload JSON to Firebase: {e}", exc_info=True)
-                sys.exit(1)
-        
-        sys.exit(0 if success else 1)
-    finally:
-        # Cleanup temp files
-        if temp_input and os.path.exists(temp_input):
-            os.remove(temp_input)
-        if temp_manifest and os.path.exists(temp_manifest):
-            os.remove(temp_manifest)
+    sys.exit(0 if success else 1)
 
 
 if __name__ == '__main__':

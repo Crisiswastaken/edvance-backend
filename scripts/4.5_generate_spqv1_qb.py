@@ -15,7 +15,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from utils.logging import setup_basic_logging
 from utils.file_utils import load_json, atomic_write_text
-from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -171,34 +170,14 @@ def main():
         help='Base document name'
     )
     
-    # Firebase Storage arguments
-    parser.add_argument('--use-firebase', action='store_true')
-    parser.add_argument('--firebase-course-id', type=str)
-    parser.add_argument('--firebase-exam-id', type=str)
-    parser.add_argument('--firebase-document-id', type=str)
-    
     args = parser.parse_args()
     
     setup_basic_logging()
     
-    # Initialize storage handler
-    storage = create_storage_handler_from_args(args)
-    path_builder = storage.get_path_builder() if storage.use_firebase else None
-    
-    # Get input file (download from Firebase if needed)
-    input_path = args.input
-    temp_input = None
-    if storage.use_firebase:
-        input_filename = os.path.basename(args.input)
-        remote_aux = path_builder.intermediate_file('spqv1', input_filename)
-        temp_input = storage.get_file_for_processing(remote_aux, args.input, "Combined AUX")
-        input_path = temp_input
-        logging.info(f"Downloaded combined AUX from Firebase: {remote_aux}")
-    
     try:
         # Load combined AUX
-        logging.info(f"Loading combined AUX from: {input_path}")
-        combined_aux = load_json(input_path)
+        logging.info(f"Loading combined AUX from: {args.input}")
+        combined_aux = load_json(args.input)
         
         if not combined_aux.get('topics'):
             logging.error("No topics found in combined AUX")
@@ -213,26 +192,11 @@ def main():
         logging.info(f"SPQV1-QB markdown written to: {args.output}")
         logging.info(f"Total topics: {len(combined_aux['topics'])}")
         
-        # Upload to Firebase if enabled
-        if storage.use_firebase:
-            try:
-                output_filename = os.path.basename(args.output)
-                remote_qb = path_builder.output_file('spqv1', output_filename)
-                storage.save_processed_file(args.output, remote_qb, "Question bank", cleanup_local=False)
-                logging.info(f"Uploaded question bank to Firebase: {remote_qb}")
-            except Exception as e:
-                logging.error(f"Failed to upload question bank to Firebase: {e}", exc_info=True)
-                sys.exit(1)
-        
         sys.exit(0)
         
     except Exception as e:
         logging.error(f"Failed to generate SPQV1-QB: {e}", exc_info=True)
         sys.exit(1)
-    finally:
-        # Cleanup temp input file
-        if temp_input and os.path.exists(temp_input):
-            os.remove(temp_input)
 
 
 if __name__ == '__main__':

@@ -14,7 +14,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 
 from utils.cli_args import parse_md_to_pdf_args
 from utils.logging import setup_basic_logging
-from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -306,54 +305,9 @@ def main():
     
     args = parse_md_to_pdf_args()
     
-    # Initialize storage handler
-    storage = create_storage_handler_from_args(args)
-    path_builder = storage.get_path_builder() if storage.use_firebase else None
+    success = md_to_pdf(args.input, args.output)
     
-    # Get input markdown (download from Firebase if needed)
-    input_path = args.input
-    temp_input = None
-    if storage.use_firebase:
-        # Extract mode from input filename (e.g., "doc-bnv1.md" -> "bnv1")
-        input_filename = os.path.basename(args.input)
-        mode = 'bnv1'  # Default
-        if 'qsv1' in input_filename:
-            mode = 'qsv1'
-        elif 'spqv1' in input_filename:
-            mode = 'spqv1'
-        
-        remote_md = path_builder.output_file(mode, input_filename)
-        temp_input = storage.get_file_for_processing(remote_md, args.input, "Combined markdown")
-        input_path = temp_input
-        logging.info(f"Downloaded markdown from Firebase: {remote_md}")
-    
-    try:
-        # Convert to PDF (local processing)
-        success = md_to_pdf(input_path, args.output)
-        
-        # Upload final PDF to Firebase if enabled
-        if success and storage.use_firebase:
-            try:
-                # Extract mode from output filename
-                output_filename = os.path.basename(args.output)
-                mode = 'bnv1'  # Default
-                if 'qsv1' in output_filename:
-                    mode = 'qsv1'
-                elif 'spqv1' in output_filename:
-                    mode = 'spqv1'
-                
-                remote_pdf = path_builder.output_file(mode, output_filename)
-                storage.save_processed_file(args.output, remote_pdf, "Final PDF", cleanup_local=False)
-                logging.info(f"Uploaded final PDF to Firebase: {remote_pdf}")
-            except Exception as e:
-                logging.error(f"Failed to upload PDF to Firebase: {e}", exc_info=True)
-                sys.exit(1)
-        
-        sys.exit(0 if success else 1)
-    finally:
-        # Cleanup temp input file
-        if temp_input and os.path.exists(temp_input):
-            os.remove(temp_input)
+    sys.exit(0 if success else 1)
 
 
 if __name__ == '__main__':

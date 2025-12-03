@@ -20,7 +20,6 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')
 from utils.logging import setup_basic_logging
 from utils.gemini_client import create_gemini_client, GeminiClientError
 from utils.file_utils import save_json, load_json
-from utils.storage_handler import create_storage_handler_from_args
 import logging
 
 
@@ -199,68 +198,33 @@ def main():
         help='Gemini model name (default: gemini-2.0-flash-001)'
     )
     
-    # Firebase flags
-    parser.add_argument('--use-firebase', action='store_true')
-    parser.add_argument('--firebase-course-id', type=str)
-    parser.add_argument('--firebase-exam-id', type=str)
-    parser.add_argument('--firebase-document-id', type=str)
-    
     args = parser.parse_args()
     
     setup_basic_logging()
     
-    # Initialize storage handler
-    storage = create_storage_handler_from_args(args)
-    path_builder = storage.get_path_builder() if storage.use_firebase else None
+    # Get API key from environment variable
+    api_key = os.getenv('GEMINI_API_KEY')
     
-    # Get input chunk (download from Firebase if needed)
-    input_path = args.input
-    temp_input = None
-    if storage.use_firebase:
-        remote_chunk = path_builder.chunk_file(args.chunk_index)
-        temp_input = storage.get_file_for_processing(remote_chunk, args.input, f"Chunk {args.chunk_index}")
-        input_path = temp_input
-        logging.info(f"Downloaded chunk from Firebase: {remote_chunk}")
+    # Parse chunk info (can be JSON string or file path)
+    if os.path.exists(args.chunk_info):
+        chunk_info = load_json(args.chunk_info)
+    else:
+        try:
+            chunk_info = json.loads(args.chunk_info)
+        except json.JSONDecodeError:
+            logging.error(f"Invalid chunk info JSON: {args.chunk_info}")
+            sys.exit(1)
     
-    try:
-        # Get API key from environment variable
-        api_key = os.getenv('GEMINI_API_KEY')
-        
-        # Parse chunk info (can be JSON string or file path)
-        if os.path.exists(args.chunk_info):
-            chunk_info = load_json(args.chunk_info)
-        else:
-            try:
-                chunk_info = json.loads(args.chunk_info)
-            except json.JSONDecodeError:
-                logging.error(f"Invalid chunk info JSON: {args.chunk_info}")
-                sys.exit(1)
-        
-        # Generate AUX (local processing with Gemini API)
-        success = generate_spqv1_aux(
-            input_path,
-            args.output,
-            args.chunk_index,
-            chunk_info,
-            api_key=api_key,
-            model=args.model
-        )
-        
-        # Upload AUX to Firebase if enabled
-        if success and storage.use_firebase:
-            try:
-                remote_aux = path_builder.aux_response_file(args.chunk_index)
-                storage.save_processed_file(args.output, remote_aux, f"SPQV1 AUX {args.chunk_index}", cleanup_local=False)
-                logging.info(f"Uploaded AUX to Firebase: {remote_aux}")
-            except Exception as e:
-                logging.error(f"Failed to upload AUX to Firebase: {e}", exc_info=True)
-                sys.exit(1)
-        
-        sys.exit(0 if success else 1)
-    finally:
-        # Cleanup temp input file
-        if temp_input and os.path.exists(temp_input):
-            os.remove(temp_input)
+    success = generate_spqv1_aux(
+        args.input,
+        args.output,
+        args.chunk_index,
+        chunk_info,
+        api_key=api_key,
+        model=args.model
+    )
+    
+    sys.exit(0 if success else 1)
 
 
 if __name__ == '__main__':
