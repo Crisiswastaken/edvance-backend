@@ -837,6 +837,60 @@ class Pipeline:
             self.logger.error(f"Failed: {e}", exc_info=True)
             return False
     
+    def step_7_upload_to_cloud(self) -> bool:
+        """Step 7: Upload outputs to Firebase Cloud Storage (optional)."""
+        # Skip if Firebase mode not enabled
+        if not getattr(self.args, 'firebase_mode', False):
+            return True
+        
+        self.logger.log_step("Step 7: Upload to Firebase Storage", "START")
+        
+        try:
+            # Validate Firebase environment
+            firebase_enabled = os.getenv('ENABLE_FIREBASE_STORAGE', 'false').lower() == 'true'
+            if not firebase_enabled:
+                self.logger.warning("Firebase Storage not enabled in .env file")
+                self.logger.warning("Set ENABLE_FIREBASE_STORAGE=true to enable uploads")
+                return True  # Not a failure, just skip
+            
+            # Build command args
+            cmd_args = [
+                '--run-dir', self.run_dir,
+                '--course-id', self.args.course_id,
+                '--exam-id', self.args.exam_id,
+                '--document-id', self.args.document_id,
+                '--base-name', self.base_name,
+                '--modes'
+            ] + self.modes
+            
+            if getattr(self.args, 'delete_after_upload', False):
+                cmd_args.append('--delete-local')
+            
+            if self.args.verbose:
+                cmd_args.append('--verbose')
+            
+            # Run upload script
+            if not self._run_script('7_upload_to_cloud.py', cmd_args):
+                raise PipelineError("Firebase upload failed")
+            
+            self.logger.info("Outputs successfully uploaded to Firebase Storage")
+            
+            self._update_state('upload_to_cloud', 'SUCCESS',
+                             course_id=self.args.course_id,
+                             exam_id=self.args.exam_id,
+                             document_id=self.args.document_id)
+            
+            self.logger.log_step("Step 7: Upload to Firebase Storage", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('upload_to_cloud', 'FAILED', error=str(e))
+            self.logger.log_step("Step 7: Upload to Firebase Storage", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            # Don't fail the entire pipeline if upload fails
+            self.logger.warning("Pipeline outputs are available locally")
+            return False
+    
     def run(self) -> bool:
         """
         Run the complete multi-mode pipeline.
@@ -921,6 +975,10 @@ class Pipeline:
             
             # Step 6: Cleanup
             self.step_6_cleanup(success=overall_success)
+            
+            # Step 7: Upload to Firebase (optional)
+            if pipeline_success:
+                self.step_7_upload_to_cloud()
             
             # ================================================================
             # SUMMARY

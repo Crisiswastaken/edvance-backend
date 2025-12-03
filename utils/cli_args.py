@@ -140,6 +140,38 @@ Examples:
         help='Perform dry run (validate inputs but don\'t execute)'
     )
     
+    # Firebase Storage integration
+    parser.add_argument(
+        '--firebase-mode',
+        action='store_true',
+        help='Enable Firebase Storage upload after pipeline completion'
+    )
+    
+    parser.add_argument(
+        '--course-id',
+        type=str,
+        help='Course identifier for Firebase upload (required if --firebase-mode)'
+    )
+    
+    parser.add_argument(
+        '--exam-id',
+        type=str,
+        choices=['ia1', 'ia2', 'see'],
+        help='Exam identifier for Firebase upload: ia1, ia2, or see (required if --firebase-mode)'
+    )
+    
+    parser.add_argument(
+        '--document-id',
+        type=str,
+        help='Document identifier for Firebase upload (optional, defaults to base filename)'
+    )
+    
+    parser.add_argument(
+        '--delete-after-upload',
+        action='store_true',
+        help='Delete local run directory after successful Firebase upload'
+    )
+    
     args = parser.parse_args()
     
     # Handle modes backward compatibility
@@ -177,6 +209,19 @@ Examples:
     
     if args.chunk_pages < 1:
         parser.error('--chunk-pages must be at least 1')
+    
+    # Firebase validation
+    if args.firebase_mode:
+        if not args.course_id:
+            parser.error('--course-id is required when --firebase-mode is enabled')
+        if not args.exam_id:
+            parser.error('--exam-id is required when --firebase-mode is enabled')
+    
+    # Set document_id to base filename if not provided
+    if args.firebase_mode and not args.document_id:
+        if args.input:
+            from pathlib import Path
+            args.document_id = Path(args.input).stem
     
     return args
 

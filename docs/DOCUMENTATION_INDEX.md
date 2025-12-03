@@ -6,6 +6,41 @@ Quick reference to all project documentation.
 
 ## Getting Started
 
+### 📘 Complete User Guide ⭐ NEW
+**File**: `docs/COMPLETE_USER_GUIDE.md`  
+**Size**: ~60,000 words  
+**Purpose**: **DEFINITIVE comprehensive documentation covering ALL modes, parameters, and usage patterns**  
+**For**: All users - beginners to advanced  
+**Sections**:
+1. Overview & Architecture
+2. Product Modes (BNV1, QSV1, SPQV1) - Complete descriptions
+3. Installation & Setup - Step-by-step for all platforms
+4. Command-Line Interface - Every parameter documented
+5. Usage Examples - 40+ real-world examples
+6. Firebase Cloud Storage Integration - Complete guide
+7. Output Structure - File formats, naming, JSON schemas
+8. Advanced Features - Semantic chunking, resume, optimization
+9. Troubleshooting - 20+ common issues with solutions
+10. API Reference - All 10 individual scripts documented
+
+**Key Topics**:
+- Complete mode comparisons with examples
+- Every CLI argument explained with defaults
+- Multi-mode vs single-mode execution
+- Firebase upload patterns and metadata structure
+- Resume capability and state management
+- Error handling and recovery workflows
+- Performance optimization tips
+- Component testing procedures
+
+**Read First For**:
+- Understanding all available modes and when to use each
+- Learning every command-line parameter
+- Firebase integration setup and usage
+- Batch processing and automation
+- Debugging and troubleshooting
+- Individual script usage
+
 ### 📖 Quick Start
 **File**: `QUICK_START.md`  
 **Purpose**: Fast command reference and common usage patterns  
@@ -110,6 +145,30 @@ Quick reference to all project documentation.
 
 ---
 
+## Firebase Integration
+
+### ☁️ Firebase Integration Guide
+**File**: `docs/FIREBASE_INTEGRATION.md`  
+**Purpose**: User guide for Firebase Cloud Storage features  
+**For**: Users wanting cloud upload capabilities  
+
+### 🔧 Firebase Implementation Summary
+**File**: `docs/FIREBASE_IMPLEMENTATION_SUMMARY.md`  
+**Purpose**: Technical implementation details  
+**For**: Developers, technical reference  
+
+### 🐛 Firebase Bug Fixes
+**File**: `docs/FIREBASE_BUGFIXES.md`  
+**Purpose**: Documentation of critical bug fixes (Dec 3, 2025)  
+**For**: Understanding fixed issues, testing validation  
+**Sections**:
+- Bug #1: Mode output file upload fix
+- Bug #2: Local cleanup fix (Windows file locking)
+- Testing procedures
+- Before/after comparisons
+
+---
+
 ## Development Documentation
 
 ### 🏗️ Project Architecture
@@ -170,13 +229,26 @@ Quick reference to all project documentation.
 **Purpose**: Version history and release notes  
 **For**: Tracking changes over time  
 
-### 🔍 Before/After
-**File**: `docs/BEFORE_AFTER.md`  
-**Purpose**: Comparison of outputs before and after improvements  
-**For**: Understanding quality improvements  
+## Quick Reference by Use Case
 
----
+### "I'm new, what is this?"
+1. Read `README.md` - Product overview
+2. Read `docs/COMPLETE_USER_GUIDE.md` - Comprehensive guide (start here!)
+3. Run `python setup.py` - Quick install
+4. See `QUICK_START.md` - Basic commands
+5. Try example: `python scripts/run_pipeline.py --input test.pdf --modes all`
 
+### "How do I use all the different modes?"
+1. Read `docs/COMPLETE_USER_GUIDE.md` → Product Modes section
+2. See detailed BNV1, QSV1, and SPQV1 explanations
+3. Check usage examples for each mode
+4. Run: `python scripts/run_pipeline.py --input notes.pdf --modes all`
+
+### "What are all the available parameters?"
+1. Read `docs/COMPLETE_USER_GUIDE.md` → Command-Line Interface section
+2. Every parameter documented with type, default, and description
+3. See 40+ usage examples
+4. Run: `python scripts/run_pipeline.py --help`
 ## GitHub Integration
 
 ### 🤖 Copilot Instructions
@@ -200,11 +272,18 @@ Quick reference to all project documentation.
 1. Read `README.md` - Product overview
 2. Run `python setup.py` - Quick install
 3. See `QUICK_START.md` - Basic commands
-4. Try example: `python scripts/run_pipeline.py --input test.pdf --mode bnv1`
+### "How do I use Firebase Cloud Storage?"
+1. Read `docs/COMPLETE_USER_GUIDE.md` → Firebase Integration section
+2. See `docs/FIREBASE_INTEGRATION.md` - User guide
+3. Configure `.env` with Firebase credentials
+4. Run: `python scripts/run_pipeline.py --input doc.pdf --modes all --firebase-mode --course-id CS101 --exam-id ia1`
 
-### "How do I use SPQV1?"
-1. Read `docs/SPQV1_COMPLETE_SUMMARY.md` - Quick overview
-2. See usage section for commands
+### "I want to modify the code"
+1. Read `.github/copilot-instructions.md` - Architecture
+2. Check `docs/DEV_REFERENCE.md` - Conventions
+3. See `docs/COMPLETE_USER_GUIDE.md` → API Reference section
+4. See `utils/` modules for patterns
+5. Run tests: `python tests/test_utils.py`
 3. Run: `python scripts/run_pipeline.py --input notes.pdf --mode spqv1`
 4. Check outputs in `runs/run_ID/output/`
 
@@ -212,30 +291,36 @@ Quick reference to all project documentation.
 1. Read `docs/SPQV1_IMPLEMENTATION_GUIDE.md` - Full technical details
 2. See `docs/SPQV1_ALGORITHM_UPDATES.md` - Recent improvements
 3. Check source: `scripts/4_generate_spqv1_questions.py`
-
-### "I want to modify the code"
-1. Read `.github/copilot-instructions.md` - Architecture
-2. Check `docs/DEV_REFERENCE.md` - Conventions
-3. See `utils/` modules for patterns
-4. Run tests: `python tests/test_utils.py`
-
-### "Installation failed"
-1. Check `docs/INSTALLATION.md` - Detailed steps
-2. Run `python test_setup.py` - Diagnose issues
-3. See `README.md` troubleshooting section
-4. Check logs in `runs/run_ID/logs/pipeline.log`
-
-### "What changed in the latest version?"
-1. Read `docs/CHANGELOG.md` - Version history
-2. See `docs/SPQV1_ALGORITHM_UPDATES.md` - Recent SPQV1 changes
-3. Check `docs/BEFORE_AFTER.md` - Quality improvements
-
----
-
 ## File Size Reference
 
 | File | Size | Read Time |
 |------|------|-----------|
+| `QUICK_START.md` | ~2 KB | 5 min |
+| `README.md` | ~15 KB | 30 min |
+| `docs/COMPLETE_USER_GUIDE.md` ⭐ | ~60 KB | 90 min |
+| `docs/SPQV1_COMPLETE_SUMMARY.md` | ~25 KB | 45 min |
+| `docs/SPQV1_ALGORITHM_UPDATES.md` | ~15 KB | 30 min |
+| `docs/SPQV1_IMPLEMENTATION_GUIDE.md` | ~150 KB | 2-3 hours |
+| `docs/FIREBASE_INTEGRATION.md` | ~10 KB | 20 min |
+| `docs/FIREBASE_BUGFIXES.md` | ~8 KB | 15 min |
+| `.github/copilot-instructions.md` | ~10 KB | 20 min |
+| `docs/INSTALLATION.md` | ~5 KB | 10 min |
+## Documentation Status
+
+✅ **Complete**:
+- ⭐ **Complete User Guide** (NEW - Dec 3, 2025)
+- SPQV1 Implementation Guide
+- SPQV1 Algorithm Updates
+- SPQV1 Complete Summary
+- Firebase Integration Guide
+- Firebase Bug Fixes Documentation
+- Main README
+- Quick Start Guide
+
+📝 **To Be Updated** (if changes occur):
+- CHANGELOG.md - Add v2.0.0 release notes
+- BEFORE_AFTER.md - Add SPQV1 examples
+- PROJECT_SUMMARY.md - Include Firebase integration
 | `QUICK_START.md` | ~2 KB | 5 min |
 | `README.md` | ~15 KB | 30 min |
 | `docs/SPQV1_COMPLETE_SUMMARY.md` | ~25 KB | 45 min |
@@ -259,11 +344,34 @@ Quick reference to all project documentation.
 - CHANGELOG.md - Add SPQV1 release notes
 - BEFORE_AFTER.md - Add SPQV1 examples
 - PROJECT_SUMMARY.md - Include SPQV1 overview
-
 ---
 
-## Contributing to Documentation
+**Last Updated**: December 3, 2025  
+**Documentation Coverage**: ~320,000 words across all files  
+**Maintainer**: Vince
 
+## Recent Additions (Dec 3, 2025)
+
+### ⭐ Complete User Guide
+The most comprehensive documentation yet! This 60,000-word guide covers:
+- Every mode (BNV1, QSV1, SPQV1) with detailed examples
+- All 30+ CLI parameters explained
+- 40+ real-world usage examples
+- Complete Firebase integration guide
+- Troubleshooting for 20+ common issues
+- API reference for all 10 pipeline scripts
+
+### 🐛 Firebase Bug Fixes
+Documented critical fixes:
+1. Mode output files now upload correctly (base_name vs document_id fix)
+2. Local cleanup works on Windows (file handle closing fix)
+3. Full testing and validation procedures
+
+**Recommended Reading Order for New Users:**
+1. `README.md` (15 min) - Get the big picture
+2. `docs/COMPLETE_USER_GUIDE.md` (90 min) - Learn everything
+3. Try examples from the guide
+4. Refer back as needed for specific features
 ### Adding New Docs
 1. Create file in `docs/` directory
 2. Add entry to this index
