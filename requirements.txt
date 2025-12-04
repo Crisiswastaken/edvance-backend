@@ -19,6 +19,9 @@ comtypes>=1.2.0; sys_platform == 'win32'  # Windows PowerPoint COM automation
 # Gemini API
 google-genai>=0.3.0
 
+# Firebase Cloud Storage
+firebase-admin>=6.4.0
+
 # Markdown to PDF conversion
 # Option 1: pypandoc + XeLaTeX (RECOMMENDED for best quality)
 pypandoc>=1.13
