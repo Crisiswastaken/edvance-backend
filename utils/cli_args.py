@@ -91,6 +91,40 @@ Examples:
         metavar='SECONDS'
     )
     
+    # Firebase Cloud Storage integration (for API usage)
+    parser.add_argument(
+        '--firebase-mode',
+        action='store_true',
+        help='Enable Firebase Cloud Storage upload mode (for API usage)'
+    )
+    
+    parser.add_argument(
+        '--course-id',
+        type=str,
+        help='Course identifier for Firebase Storage path (required with --firebase-mode)',
+        metavar='COURSE_ID'
+    )
+    
+    parser.add_argument(
+        '--exam-id',
+        type=str,
+        help='Exam identifier for Firebase Storage path (required with --firebase-mode)',
+        metavar='EXAM_ID'
+    )
+    
+    parser.add_argument(
+        '--document-id',
+        type=str,
+        help='Document identifier for Firebase Storage path (optional, defaults to input filename)',
+        metavar='DOCUMENT_ID'
+    )
+    
+    parser.add_argument(
+        '--delete-after-upload',
+        action='store_true',
+        help='Delete local run directory after successful Firebase upload (used with --firebase-mode)'
+    )
+    
     # Pipeline mode (multi-mode support)
     parser.add_argument(
         '--modes',
@@ -177,6 +211,13 @@ Examples:
     
     if args.chunk_pages < 1:
         parser.error('--chunk-pages must be at least 1')
+    
+    # Firebase mode validation
+    if args.firebase_mode:
+        if not args.course_id:
+            parser.error('--course-id is required when using --firebase-mode')
+        if not args.exam_id:
+            parser.error('--exam-id is required when using --firebase-mode')
     
     return args
 

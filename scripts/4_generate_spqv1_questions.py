@@ -18,9 +18,11 @@ from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Any
 
-# Load environment variables from .env file
+# Load environment variables from .env file in project root
 from dotenv import load_dotenv
-load_dotenv()
+project_root = Path(__file__).parent.parent
+dotenv_path = project_root / '.env'
+load_dotenv(dotenv_path)
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))

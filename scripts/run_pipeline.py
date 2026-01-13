@@ -807,9 +807,151 @@ class Pipeline:
         
         return mode_result
     
+    def step_6_firebase_upload(self, succeeded_modes: List[str]) -> bool:
+        """Step 6: Upload outputs to Firebase Cloud Storage."""
+        self.logger.log_step("Step 6: Firebase Upload", "START")
+        
+        try:
+            # Import Firebase storage client
+            sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'firebase-storage-trial'))
+            from firebase.storage_client import FirebaseStorageClient
+            
+            # Get Firebase configuration
+            credentials_path = os.getenv('FIREBASE_CREDENTIALS_PATH')
+            bucket_name = os.getenv('FIREBASE_STORAGE_BUCKET')
+            
+            if not credentials_path or not bucket_name:
+                raise PipelineError("Firebase credentials not configured in environment")
+            
+            # Initialize Firebase client
+            client = FirebaseStorageClient(credentials_path, bucket_name)
+            
+            # Get document_id (use provided or fallback to base_name)
+            document_id = getattr(self.args, 'document_id', None) or self.base_name
+            course_id = self.args.course_id
+            exam_id = self.args.exam_id
+            
+            # Base path for all uploads
+            base_path = f"courses/{course_id}/{exam_id}/{document_id}"
+            
+            self.logger.info(f"Uploading to Firebase Storage:")
+            self.logger.info(f"  Course: {course_id}")
+            self.logger.info(f"  Exam: {exam_id}")
+            self.logger.info(f"  Document: {document_id}")
+            
+            # Upload each successful mode
+            for mode in succeeded_modes:
+                self.logger.info(f"\nUploading {mode.upper()} outputs...")
+                output_dir = self.output_dirs[mode]
+                
+                # Define files to upload
+                mode_suffix = f"-{mode}"
+                files_to_upload = {
+                    'markdown': (f"{self.base_name}{mode_suffix}.md", 'text/markdown'),
+                    'pdf': (f"{self.base_name}{mode_suffix}.pdf", 'application/pdf'),
+                    'json': (f"{self.base_name}{mode_suffix}.json", 'application/json')
+                }
+                
+                # Add SPQV1 question bank files
+                if mode == 'spqv1':
+                    files_to_upload.update({
+                        'qb_markdown': (f"{self.base_name}-spqv1-qb.md", 'text/markdown'),
+                        'qb_pdf': (f"{self.base_name}-spqv1-qb.pdf", 'application/pdf'),
+                        'qb_json': (f"{self.base_name}-spqv1-qb.json", 'application/json')
+                    })
+                
+                # Upload each file
+                for file_type, (filename, content_type) in files_to_upload.items():
+                    local_path = os.path.join(output_dir, filename)
+                    
+                    if os.path.exists(local_path):
+                        # Build remote path
+                        remote_path = f"{base_path}/{mode}/{filename}"
+                        
+                        # Read and upload file
+                        with open(local_path, 'rb') as f:
+                            data = f.read()
+                        
+                        client.upload_from_bytes(remote_path, data)
+                        self.logger.info(f"  ✓ {filename} ({len(data)} bytes)")
+                    else:
+                        self.logger.warning(f"  ✗ {filename} not found at {local_path}")
+            
+            # Upload original input file
+            self.logger.info(f"\nUploading original files...")
+            input_files_dir = self.input_dir
+            if os.path.exists(input_files_dir):
+                for filename in os.listdir(input_files_dir):
+                    file_path = os.path.join(input_files_dir, filename)
+                    if os.path.isfile(file_path):
+                        remote_path = f"{base_path}/original/{filename}"
+                        with open(file_path, 'rb') as f:
+                            data = f.read()
+                        client.upload_from_bytes(remote_path, data)
+                        self.logger.info(f"  ✓ {filename}")
+            
+            # Upload preprocessing artifacts (chunk plan, manifest)
+            self.logger.info(f"\nUploading preprocessing artifacts...")
+            preprocessing_files = [
+                (self.chunk_plan_file, 'chunk-plan.json'),
+                (os.path.join(self.chunks_dir, f"{self.base_name}-manifest.json"), 'chunk-manifest.json')
+            ]
+            
+            for local_file, remote_name in preprocessing_files:
+                if local_file and os.path.exists(local_file):
+                    remote_path = f"{base_path}/preprocessing/{remote_name}"
+                    with open(local_file, 'rb') as f:
+                        data = f.read()
+                    client.upload_from_bytes(remote_path, data)
+                    self.logger.info(f"  ✓ {remote_name}")
+            
+            # Upload pipeline state
+            self.logger.info(f"\nUploading pipeline state...")
+            if os.path.exists(self.state_file):
+                remote_path = f"{base_path}/pipeline_state.json"
+                with open(self.state_file, 'r', encoding='utf-8') as f:
+                    state_content = f.read()
+                client.upload_from_string(remote_path, state_content)
+                self.logger.info(f"  ✓ pipeline_state.json")
+            
+            # Upload metadata
+            metadata = {
+                'document_id': document_id,
+                'course_id': course_id,
+                'exam_id': exam_id,
+                'modes': succeeded_modes,
+                'generated_at': datetime.now().isoformat(),
+                'base_name': self.base_name,
+                'run_id': self.run_id
+            }
+            
+            metadata_path = f"{base_path}/metadata.json"
+            client.upload_json(metadata_path, metadata)
+            self.logger.info(f"\n  ✓ Metadata uploaded")
+            
+            # Upload logs
+            log_file = os.path.join(self.logs_dir, 'pipeline.log')
+            if os.path.exists(log_file):
+                with open(log_file, 'r', encoding='utf-8') as f:
+                    log_content = f.read()
+                
+                log_path = f"{base_path}/logs/pipeline-{self.run_id}.log"
+                client.upload_from_string(log_path, log_content)
+                self.logger.info(f"  ✓ Pipeline log uploaded")
+            
+            self._update_state('firebase_upload', 'SUCCESS')
+            self.logger.log_step("Step 6: Firebase Upload", "SUCCESS")
+            return True
+            
+        except Exception as e:
+            self._update_state('firebase_upload', 'FAILED', error=str(e))
+            self.logger.log_step("Step 6: Firebase Upload", "FAILED")
+            self.logger.error(f"Failed: {e}", exc_info=True)
+            return False
+    
     def step_6_cleanup(self, success: bool) -> bool:
-        """Step 6: Clean up intermediate files."""
-        self.logger.log_step("Step 6: Cleanup", "START")
+        """Step 7: Clean up intermediate files."""
+        self.logger.log_step("Step 7: Cleanup", "START")
         
         try:
             cmd_args = [
@@ -919,8 +1061,35 @@ class Pipeline:
             
             pipeline_success = overall_success or partial_success
             
-            # Step 6: Cleanup
-            self.step_6_cleanup(success=overall_success)
+            # Step 6: Firebase Upload (if enabled and at least one mode succeeded)
+            firebase_upload_success = False
+            firebase_mode = getattr(self.args, 'firebase_mode', False)
+            if firebase_mode and len(succeeded) > 0:
+                self.logger.info("Firebase mode enabled, uploading outputs...")
+                firebase_upload_success = self.step_6_firebase_upload(succeeded)
+                if not firebase_upload_success:
+                    self.logger.warning("Firebase upload failed, but pipeline completed successfully")
+            elif not firebase_mode:
+                self.logger.info("Firebase mode not enabled, skipping upload")
+            elif len(succeeded) == 0:
+                self.logger.warning("No successful modes to upload to Firebase")
+            
+            # Step 7: Cleanup
+            # If delete-after-upload is enabled and firebase upload succeeded, delete everything
+            delete_after_upload = getattr(self.args, 'delete_after_upload', False)
+            if delete_after_upload and firebase_upload_success:
+                self.logger.info("Delete-after-upload enabled - removing run directory")
+                try:
+                    shutil.rmtree(self.run_dir)
+                    self.logger.info(f"Deleted run directory: {self.run_dir}")
+                except Exception as e:
+                    self.logger.warning(f"Failed to delete run directory: {e}")
+            else:
+                if not delete_after_upload:
+                    self.logger.info("Delete-after-upload not enabled, running normal cleanup")
+                elif not firebase_upload_success:
+                    self.logger.info("Firebase upload did not succeed, running normal cleanup")
+                self.step_6_cleanup(success=overall_success)
             
             # ================================================================
             # SUMMARY

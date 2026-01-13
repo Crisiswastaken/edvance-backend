@@ -7,10 +7,14 @@ using the Gemini API with automatic retry logic.
 
 import sys
 import os
+from pathlib import Path
 
-# Load environment variables from .env file
+# Load environment variables from .env file in project root
 from dotenv import load_dotenv
-load_dotenv()
+# Get project root (parent of scripts directory)
+project_root = Path(__file__).parent.parent
+dotenv_path = project_root / '.env'
+load_dotenv(dotenv_path)
 
 # Add parent directory to path for imports
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
